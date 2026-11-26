@@ -143,6 +143,41 @@ public final class UserDAO {
     }
   }
 
+  public record FriendHit(long userId, String username, String displayName, String avatarUrl, String status, Long lastSeenAt, String relation) {}
+
+  /**
+   * Tìm để kết bạn: Gmail phải khớp CHÍNH XÁC (chống dò danh sách email), username/display_name khớp một phần. Chỉ user đã xác thực,
+   * loại trừ chính mình, kèm quan hệ hiện tại (NONE / PENDING_SENT / PENDING_RECEIVED / ACCEPTED).
+   */
+  public List<FriendHit> searchForFriends(Connection c, long selfId, String keyword, int limit) throws SQLException {
+    String like = "%" + keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+    try (PreparedStatement ps =
+        c.prepareStatement(
+            "SELECT u.user_id, u.username, u.display_name, u.avatar_url, u.status, u.last_seen_at, f.status, f.requester_id "
+                + "FROM users u LEFT JOIN friendships f ON f.user_low_id = LEAST(u.user_id, ?) AND f.user_high_id = GREATEST(u.user_id, ?) "
+                + "WHERE u.is_verified = 1 AND u.user_id <> ? AND (u.email = ? OR u.username LIKE ? OR u.display_name LIKE ?) "
+                + "ORDER BY (u.email = ?) DESC, u.display_name, u.user_id LIMIT ?")) {
+      ps.setLong(1, selfId);
+      ps.setLong(2, selfId);
+      ps.setLong(3, selfId);
+      ps.setString(4, keyword);
+      ps.setString(5, like);
+      ps.setString(6, like);
+      ps.setString(7, keyword);
+      ps.setInt(8, limit);
+      try (ResultSet rs = ps.executeQuery()) {
+        List<FriendHit> out = new ArrayList<>();
+        while (rs.next()) {
+          long seen = rs.getLong(6);
+          Long lastSeen = rs.wasNull() ? null : seen;
+          String fs = rs.getString(7);
+          out.add(new FriendHit(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), lastSeen, FriendDAO.relation(fs, rs.getLong(8), selfId)));
+        }
+        return out;
+      }
+    }
+  }
+
   public void updateDisplayName(Connection c, long userId, String displayName) throws SQLException {
     try (PreparedStatement ps = c.prepareStatement("UPDATE users SET display_name = ? WHERE user_id = ?")) {
       ps.setString(1, displayName);

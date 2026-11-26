@@ -10,7 +10,7 @@ jdbc:mysql://localhost:3306/zalochat?useUnicode=true&characterEncoding=UTF-8&con
 - **HikariCP Pool Settings (`DbPool.java`):**
   - `maximumPoolSize = 20`, `minimumIdle = 5`, `connectionTimeout = 10000` ms, `connectionInitSql = "SET NAMES utf8mb4"`.
 
-## 2. Full MySQL DDL (8 Bảng cốt lõi)
+## 2. Full MySQL DDL (8 Bảng cốt lõi + bảng 9 `friendships`)
 ```sql
 CREATE DATABASE IF NOT EXISTS zalochat
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -132,7 +132,24 @@ CREATE TABLE message_receipts (
   FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
   INDEX idx_receipt_user_state (user_id, state)
 ) ENGINE=InnoDB;
+
+-- 9. Kết bạn (Phiên 1). Cặp chuẩn hóa user_low_id < user_high_id nên mỗi cặp chỉ có đúng 1 dòng dù ai mời trước.
+CREATE TABLE IF NOT EXISTS friendships (
+  user_low_id   BIGINT NOT NULL,
+  user_high_id  BIGINT NOT NULL,
+  requester_id  BIGINT NOT NULL,                       -- người gửi lời mời (= user_low_id hoặc user_high_id)
+  status        ENUM('PENDING','ACCEPTED') NOT NULL DEFAULT 'PENDING',
+  created_at    BIGINT NOT NULL,
+  updated_at    BIGINT NOT NULL,
+  PRIMARY KEY (user_low_id, user_high_id),
+  CONSTRAINT chk_friend_order CHECK (user_low_id < user_high_id),
+  FOREIGN KEY (user_low_id) REFERENCES users(user_id) ON DELETE CASCADE,
+  FOREIGN KEY (user_high_id) REFERENCES users(user_id) ON DELETE CASCADE,
+  FOREIGN KEY (requester_id) REFERENCES users(user_id) ON DELETE CASCADE,
+  INDEX idx_friend_high (user_high_id, status)
+) ENGINE=InnoDB;
 ```
+*(Server tự tạo bảng này khi khởi động bằng `FriendDAO.ensureFriendshipSchema()` — `CREATE TABLE IF NOT EXISTS`, DB cũ không mất dữ liệu. Lời mời dùng `INSERT IGNORE` rồi `SELECT ... FOR UPDATE` trên dòng của cặp để hai người mời chéo cùng lúc vẫn chỉ ra một dòng.)*
 
 ## 3. Các mẫu truy vấn SQL bắt buộc (Critical Query Patterns)
 

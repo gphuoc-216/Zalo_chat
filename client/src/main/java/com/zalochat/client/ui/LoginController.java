@@ -56,7 +56,7 @@ public final class LoginController {
                   JsonNode n = reply.payload();
                   app.rememberCredentials(u, p);
                   app.setTransferToken(n.path("transferToken").asText(null));
-                  app.showMain(new ClientApp.UserInfo(n.get("userId").asLong(), n.get("username").asText(), n.get("displayName").asText(), n.get("serverTimeMs").asLong()));
+                  app.showMain(new ClientApp.UserInfo(n.get("userId").asLong(), n.get("username").asText(), n.get("displayName").asText(), n.get("serverTimeMs").asLong(), n.path("email").asText("")));
                 } else {
                   error.setText(ClientApp.errorMessage(reply));
                 }

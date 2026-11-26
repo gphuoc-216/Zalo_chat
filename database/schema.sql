@@ -119,3 +119,19 @@ CREATE TABLE message_receipts (
   FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE,
   INDEX idx_receipt_user_state (user_id, state)
 ) ENGINE=InnoDB;
+
+-- 9. Kết bạn (cặp chuẩn hóa user_low_id < user_high_id nên mỗi cặp chỉ có đúng 1 dòng, bất kể ai mời trước)
+CREATE TABLE IF NOT EXISTS friendships (
+  user_low_id   BIGINT NOT NULL,
+  user_high_id  BIGINT NOT NULL,
+  requester_id  BIGINT NOT NULL,
+  status        ENUM('PENDING','ACCEPTED') NOT NULL DEFAULT 'PENDING',
+  created_at    BIGINT NOT NULL,
+  updated_at    BIGINT NOT NULL,
+  PRIMARY KEY (user_low_id, user_high_id),
+  CONSTRAINT chk_friend_order CHECK (user_low_id < user_high_id),
+  FOREIGN KEY (user_low_id) REFERENCES users(user_id) ON DELETE CASCADE,
+  FOREIGN KEY (user_high_id) REFERENCES users(user_id) ON DELETE CASCADE,
+  FOREIGN KEY (requester_id) REFERENCES users(user_id) ON DELETE CASCADE,
+  INDEX idx_friend_high (user_high_id, status)
+) ENGINE=InnoDB;

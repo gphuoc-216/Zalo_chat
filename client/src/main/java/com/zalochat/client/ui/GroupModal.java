@@ -2,19 +2,25 @@ package com.zalochat.client.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zalochat.client.ClientApp;
+import com.zalochat.shared.protocol.Packet;
 import com.zalochat.shared.protocol.PacketType;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import javafx.animation.PauseTransition;
+import javafx.collections.FXCollections;
+import javafx.collections.transformation.FilteredList;
 import javafx.event.ActionEvent;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -35,6 +41,16 @@ public final class GroupModal {
 
   private record Hit(long userId, String username, String displayName) {}
 
+  /** Một người bạn trong danh sách tick chọn; email dùng cho ô lọc. */
+  private record Friend(long userId, String username, String displayName, String email) {
+    boolean matches(String q) {
+      return displayName.toLowerCase(Locale.ROOT).contains(q) || username.toLowerCase(Locale.ROOT).contains(q) || email.toLowerCase(Locale.ROOT).contains(q);
+    }
+  }
+
+  /** Danh sách bạn bè có CheckBox; {@code chosen} (userId → tên) là nguồn sự thật cho việc đã tick. */
+  private record FriendPicker(VBox node, Runnable refresh) {}
+
   private GroupModal() {}
 
   // ------------------------------------------------------------------ create
@@ -50,8 +66,9 @@ public final class GroupModal {
     Map<Long, String> chosen = new LinkedHashMap<>();
     FlowPane chips = new FlowPane(6, 6);
     ListView<Hit> results = new ListView<>();
-    results.setPrefHeight(150);
+    results.setPrefHeight(90);
     TextField search = searchBox(app, results);
+    FriendPicker[] picker = new FriendPicker[1];
 
     Runnable redrawChips =
         () -> {
@@ -63,10 +80,12 @@ public final class GroupModal {
                 chip.setOnAction(e -> {
                   chosen.remove(id);
                   chips.getChildren().remove(chip);
+                  picker[0].refresh().run(); // bỏ tick bên danh sách bạn bè
                 });
                 chips.getChildren().add(chip);
               });
         };
+    picker[0] = friendPicker(app, Set.of(), chosen, redrawChips);
     results.setOnMouseClicked(
         e -> {
           Hit h = results.getSelectionModel().getSelectedItem();
@@ -75,7 +94,12 @@ public final class GroupModal {
 
     ButtonType create = new ButtonType("Tạo nhóm", ButtonBar.ButtonData.OK_DONE);
     dlg.getDialogPane().getButtonTypes().addAll(create, ButtonType.CANCEL);
-    dlg.getDialogPane().setContent(content(new Label("Tên nhóm"), name, new Label("Thêm thành viên (chọn ít nhất 2 người)"), search, results, chips, error));
+    dlg.getDialogPane().setContent(
+        content(
+            new Label("Tên nhóm"), name,
+            new Label("Chọn bạn bè (tick ít nhất 2 người)"), picker[0].node(),
+            new Label("Thêm người ngoài danh sách bạn (không bắt buộc)"), search, results,
+            chips, error));
     dlg.getDialogPane().lookupButton(create).addEventFilter(
         ActionEvent.ACTION,
         e -> {
@@ -148,19 +172,53 @@ public final class GroupModal {
     }
     javafx.scene.control.ScrollPane sp = new javafx.scene.control.ScrollPane(list);
     sp.setFitToWidth(true);
-    sp.setPrefHeight(200);
+    sp.setPrefHeight(160);
 
     VBox box = content(new Label(members.size() + " thành viên"), sp);
     if (manager) {
+      Map<Long, String> chosen = new LinkedHashMap<>();
+      Set<Long> already = new java.util.HashSet<>();
+      members.forEach(m -> already.add(m.userId()));
+      Button addChosen = new Button("Thêm người đã chọn");
+      addChosen.getStyleClass().add("primary-small");
+      addChosen.setDisable(true);
+      FriendPicker picker = friendPicker(app, already, chosen, () -> addChosen.setDisable(chosen.isEmpty()));
+      addChosen.setOnAction(
+          e -> {
+            addChosen.setDisable(true);
+            List<Long> ids = new ArrayList<>(chosen.keySet());
+            app.async(
+                () -> {
+                  Packet last = null;
+                  for (long id : ids) { // lần lượt từng người; dừng ở lỗi đầu tiên
+                    last = app.request(PacketType.GROUP_ADD_MEMBER, Map.of("conversationId", convId, "targetUserId", id));
+                    if (last.type() != PacketType.GROUP_MEMBER_UPDATED) break;
+                  }
+                  return last;
+                },
+                reply -> {
+                  onChanged.run();
+                  if (reply != null && reply.type() == PacketType.GROUP_MEMBER_UPDATED) dlg.close();
+                  else {
+                    error.setText(reply == null ? "" : ClientApp.errorMessage(reply));
+                    addChosen.setDisable(chosen.isEmpty());
+                  }
+                },
+                ex -> {
+                  error.setText(ClientApp.describe(ex));
+                  addChosen.setDisable(chosen.isEmpty());
+                });
+          });
+
       ListView<Hit> results = new ListView<>();
-      results.setPrefHeight(110);
+      results.setPrefHeight(70);
       TextField search = searchBox(app, results);
       results.setOnMouseClicked(
           e -> {
             Hit h = results.getSelectionModel().getSelectedItem();
             if (h != null) act.accept(new Packet2(PacketType.GROUP_ADD_MEMBER, Map.of("conversationId", convId, "targetUserId", h.userId())));
           });
-      box.getChildren().addAll(new Label("Thêm thành viên"), search, results);
+      box.getChildren().addAll(new Label("Thêm bạn bè vào nhóm (tick để chọn)"), picker.node(), addChosen, new Label("Hoặc thêm người ngoài danh sách bạn"), search, results);
     }
     Button leave = new Button("Rời nhóm");
     leave.getStyleClass().add("danger");
@@ -178,8 +236,57 @@ public final class GroupModal {
   private static VBox content(javafx.scene.Node... nodes) {
     VBox box = new VBox(8, nodes);
     box.setPadding(new Insets(8));
-    box.setPrefWidth(380);
+    box.setPrefWidth(400);
     return box;
+  }
+
+  /**
+   * Danh sách bạn bè (FRIEND_LIST_FETCH) với CheckBox + ô lọc theo tên/Gmail. Tick/bỏ tick cập nhật {@code chosen} rồi gọi {@code onChange}.
+   * {@code exclude}: userId không hiện (vd. đã ở trong nhóm).
+   */
+  private static FriendPicker friendPicker(ClientApp app, Set<Long> exclude, Map<Long, String> chosen, Runnable onChange) {
+    TextField filter = new TextField();
+    filter.setPromptText("Lọc bạn bè theo tên hoặc Gmail");
+    FilteredList<Friend> shown = new FilteredList<>(FXCollections.observableArrayList());
+    ListView<Friend> lv = new ListView<>(shown);
+    lv.setPrefHeight(150);
+    lv.setPlaceholder(new Label("Chưa có bạn bè nào — hãy kết bạn ở tab Danh bạ"));
+    lv.setCellFactory(
+        x -> new ListCell<>() {
+          @Override
+          protected void updateItem(Friend f, boolean empty) {
+            super.updateItem(f, empty);
+            if (empty || f == null) {
+              setGraphic(null);
+              return;
+            }
+            CheckBox cb = new CheckBox(f.displayName() + "  (" + (f.email().isBlank() ? "@" + f.username() : f.email()) + ")");
+            cb.setSelected(chosen.containsKey(f.userId()));
+            cb.setOnAction(e -> {
+              if (cb.isSelected()) chosen.putIfAbsent(f.userId(), f.displayName());
+              else chosen.remove(f.userId());
+              onChange.run();
+            });
+            setGraphic(cb);
+          }
+        });
+    filter.textProperty().addListener((o, a, b) -> {
+      String q = b.trim().toLowerCase(Locale.ROOT);
+      shown.setPredicate(f -> q.isEmpty() || f.matches(q));
+    });
+    app.async(
+        () -> app.request(PacketType.FRIEND_LIST_FETCH, Map.of()),
+        reply -> {
+          if (reply.type() != PacketType.FRIEND_LIST_RESULT) return;
+          List<Friend> all = new ArrayList<>();
+          for (JsonNode f : reply.payload().path("friends")) {
+            long id = f.get("userId").asLong();
+            if (!exclude.contains(id)) all.add(new Friend(id, f.get("username").asText(), f.get("displayName").asText(), f.path("email").asText("")));
+          }
+          ((javafx.collections.ObservableList<Friend>) shown.getSource()).setAll(all);
+        },
+        ex -> { /* không tải được bạn bè: vẫn còn ô tìm người ngoài danh sách */ });
+    return new FriendPicker(new VBox(6, filter, lv), lv::refresh);
   }
 
   /** Ô tìm user (USER_SEARCH, trễ 300ms sau lần gõ cuối) đổ kết quả vào list. */

@@ -2,15 +2,19 @@ package com.zalochat.server.network;
 
 import com.zalochat.server.config.DbPool;
 import com.zalochat.server.config.SslContextFactory;
+import com.zalochat.server.dao.FriendDAO;
 import com.zalochat.server.dao.OtpDAO;
 import com.zalochat.server.dao.MessageDAO;
 import com.zalochat.server.dao.UserDAO;
 import com.zalochat.server.service.AuthService;
 import com.zalochat.server.service.AuthService.AuthException;
+import com.zalochat.server.service.CallSignalingService;
 import com.zalochat.server.service.ChatService;
+import com.zalochat.server.service.FriendService;
 import com.zalochat.server.service.GroupService;
 import com.zalochat.server.service.MediaService;
 import com.zalochat.server.service.PresenceService;
+import com.zalochat.server.service.ScreenShareService;
 import com.zalochat.server.service.MailOtpService;
 import com.zalochat.shared.protocol.ErrorCode;
 import com.zalochat.shared.protocol.NdjsonReader;
@@ -50,6 +54,9 @@ public final class ControlServer implements AutoCloseable {
   private final ChatService chat;
   private final PresenceService presence;
   private final GroupService groups;
+  private final FriendService friends;
+  private final CallSignalingService calls;
+  private final ScreenShareService screens;
   private final MediaService media; // null = máy chủ không bật media (MEDIA_INIT_UPLOAD bị từ chối)
   private final ExecutorService clientPool =
       Executors.newCachedThreadPool(
@@ -90,9 +97,18 @@ public final class ControlServer implements AutoCloseable {
     } catch (SQLException e) {
       throw new IllegalStateException("Không chuẩn hóa được collation message_reactions.emoji_code: " + e.getMessage(), e);
     }
+    try {
+      FriendDAO.ensureFriendshipSchema(pool); // DB cũ tự có bảng friendships, không mất dữ liệu
+    } catch (SQLException e) {
+      throw new IllegalStateException("Không tạo được bảng friendships: " + e.getMessage(), e);
+    }
     this.chat = new ChatService(pool, userDao, activeSessions);
     this.groups = new GroupService(pool, userDao, chat, activeSessions);
     chat.setGroups(groups);
+    this.friends = new FriendService(pool, userDao, chat, activeSessions);
+    this.calls = new CallSignalingService(chat, userDao, groups, activeSessions);
+    this.screens = new ScreenShareService(chat, groups, activeSessions);
+    if (media != null) media.setScreenShare(screens); // kênh Port 5001 dùng chung phiên chia sẻ
   }
 
   public void start() throws IOException {
@@ -143,7 +159,13 @@ public final class ControlServer implements AutoCloseable {
     } catch (IOException e) {
       log.debug("Connection ended: {}", e.getMessage());
     } finally {
-      session.closeOnce(() -> auth.onSessionClosed(session));
+      session.closeOnce(() -> {
+        if (session.getUserId() != 0) {
+          calls.onDisconnect(session); // kết thúc cuộc gọi / dừng chia sẻ màn hình, báo cho đối phương
+          screens.onDisconnect(session);
+        }
+        auth.onSessionClosed(session);
+      });
     }
   }
 
@@ -200,6 +222,17 @@ public final class ControlServer implements AutoCloseable {
           return;
         }
         case USER_SEARCH -> reply = chat.userSearch(s, p);
+        case USER_SEARCH_REQUEST -> reply = friends.search(s, p);
+        case FRIEND_REQUEST_SEND -> reply = friends.send(s, p);
+        case FRIEND_REQUEST_RESPOND -> reply = friends.respond(s, p);
+        case FRIEND_LIST_FETCH -> reply = friends.list(s, p);
+        case FRIEND_REMOVE -> reply = friends.remove(s, p);
+        case CALL_INVITE -> reply = calls.invite(s, p);
+        case CALL_ACCEPT -> reply = calls.accept(s, p);
+        case CALL_REJECT -> reply = calls.reject(s, p);
+        case CALL_END -> reply = calls.end(s, p);
+        case SCREEN_SHARE_START -> reply = screens.start(s, p);
+        case SCREEN_SHARE_STOP -> reply = screens.stop(s, p);
         case P2P_MSG_SEND -> reply = chat.sendP2p(s, p);
         case MSG_REACTION_TOGGLE -> reply = chat.toggleReaction(s, p);
         case CONV_LIST_FETCH -> reply = chat.convList(s, p);
@@ -246,6 +279,7 @@ public final class ControlServer implements AutoCloseable {
     }
     activeSessions.values().forEach(ClientSession::close);
     groups.close();
+    calls.close();
     presence.close();
     clientPool.shutdownNow();
   }

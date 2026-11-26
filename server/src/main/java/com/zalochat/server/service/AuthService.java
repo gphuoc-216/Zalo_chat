@@ -41,7 +41,7 @@ public final class AuthService {
   public record RegisterPending(String email, int expiresInSec) {}
   public record VerifyOtpOk(String email, boolean verified) {}
   public record LoginResult(
-      boolean success, long userId, String username, String displayName, String avatarUrl, long serverTimeMs, String transferToken) {}
+      boolean success, long userId, String username, String displayName, String avatarUrl, long serverTimeMs, String transferToken, String email) {}
   public record TokenRefreshResult(String transferToken, long expiresAtMs) {}
 
   private static final Logger log = LoggerFactory.getLogger(AuthService.class);
@@ -257,7 +257,7 @@ public final class AuthService {
     return Packet.of(
         p.requestId(),
         PacketType.LOGIN_RESULT,
-        new LoginResult(true, u.userId(), u.username(), u.displayName(), u.avatarUrl(), now, issueToken(u.userId(), now + TOKEN_TTL_MS)));
+        new LoginResult(true, u.userId(), u.username(), u.displayName(), u.avatarUrl(), now, issueToken(u.userId(), now + TOKEN_TTL_MS), u.email()));
   }
 
   public Packet refreshToken(ClientSession session, Packet p) {

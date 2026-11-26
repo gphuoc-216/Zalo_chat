@@ -38,7 +38,7 @@
 | `VERIFY_OTP_REQUEST` | C → S | `{ "email": "an@gmail.com", "otp": "482910" }` |
 | `VERIFY_OTP_OK` | S → C | `{ "email": "an@gmail.com", "verified": true }` |
 | `LOGIN_REQUEST` | C → S | `{ "username": "an_ng", "password": "Secret@123" }` |
-| `LOGIN_RESULT` | S → C | `{ "success": true, "userId": 101, "username": "an_ng", "displayName": "Nguyen An", "avatarUrl": null, "serverTimeMs": 1763991900123, "transferToken": "hmac-token" }` |
+| `LOGIN_RESULT` | S → C | `{ "success": true, "userId": 101, "username": "an_ng", "displayName": "Nguyen An", "avatarUrl": null, "serverTimeMs": 1763991900123, "transferToken": "hmac-token", "email": "an@gmail.com" }` (`email` là Gmail của chính người đăng nhập, để Client hiển thị trong hộp thoại hồ sơ) |
 | `FORCE_LOGOUT` | S → C | `{ "reason": "Tài khoản đã đăng nhập trên thiết bị khác" }` |
 | `LOGOUT_REQUEST` | C → S | `{}` |
 | `TOKEN_REFRESH_REQUEST` | C → S | `{}` (xin cấp `transferToken` mới trước khi hết 15 phút) |
@@ -88,6 +88,40 @@
 | `PROFILE_UPDATE` | C → S | `{ "displayName": "Nguyen Van An", "avatarAttachmentId": "att-uuid" }` |
 | `USER_PROFILE_UPDATED` | S → C | `{ "userId": 101, "displayName": "Nguyen Van An", "avatarUrl": "att-uuid" }` |
 
+#### E. Bạn bè & tìm kiếm qua Gmail (Phiên 1) — quan hệ `relation` luôn tính theo góc nhìn của người nhận gói: `NONE` | `PENDING_SENT` | `PENDING_RECEIVED` | `ACCEPTED`
+| Type | Hướng | Payload chính |
+| :--- | :---: | :--- |
+| `USER_SEARCH_REQUEST` | C → S | `{ "keyword": "an@gmail.com" }` — Gmail khớp **chính xác** (không phân biệt hoa thường); `username`/`displayName` khớp một phần. Tối đa 100 ký tự, rỗng → danh sách rỗng, quá dài → `ERR_CHAT_002`. Chỉ trả user đã xác thực, loại trừ chính mình, tối đa 20 kết quả. |
+| `USER_SEARCH_RESULT` | S → C | `{ "users": [ { "userId": 205, "username": "binh_tr", "displayName": "Tran Binh", "avatarUrl": null, "status": "ONLINE", "lastSeenAt": 1763991900000, "relation": "NONE" } ] }` (không có `email`; dùng chung cho `USER_SEARCH` cũ nhưng `USER_SEARCH` không có `relation`) |
+| `FRIEND_REQUEST_SEND` | C → S | `{ "targetUserId": 205 }` — Server tạo `PENDING` (người kia online nhận `FRIEND_REQUEST_INCOMING`). Nếu đối phương đã mời mình trước → tự chuyển `ACCEPTED` và đẩy `FRIEND_STATUS_UPDATED` cho họ. Gửi lại khi đã `PENDING_SENT`/`ACCEPTED` là idempotent. Lỗi: tự mời mình/thiếu id `ERR_CHAT_002`; user không tồn tại hoặc chưa xác thực `ERR_CHAT_003`. |
+| `FRIEND_REQUEST_INCOMING` | S → C (push) | `{ "userId": 101, "username": "an_ng", "displayName": "Nguyen An", "avatarUrl": null, "createdAt": 1763992000100 }` (`userId` = người gửi lời mời) |
+| `FRIEND_REQUEST_RESPOND` | C → S | `{ "targetUserId": 101, "action": "ACCEPT|REJECT" }` — `ACCEPT` chỉ hợp lệ với lời mời **người kia gửi cho mình**; `REJECT` là người nhận từ chối hoặc người gửi hủy lời mời. Không có lời mời / tự chấp nhận lời mời của mình / `REJECT` khi đã là bạn → `ERR_CHAT_003`; `action` lạ → `ERR_CHAT_002`. |
+| `FRIEND_REMOVE` | C → S | `{ "targetUserId": 205 }` — hủy kết bạn; chưa là bạn → `ERR_CHAT_003`. |
+| `FRIEND_STATUS_UPDATED` | S → C | `{ "userId": 205, "username": "binh_tr", "displayName": "Tran Binh", "avatarUrl": null, "relation": "ACCEPTED" }` — là phản hồi (cùng `requestId`) cho 3 gói trên và cũng được đẩy real-time cho **phía còn lại** (nếu online); `userId` luôn là người **kia**. |
+| `FRIEND_LIST_FETCH` | C → S | `{}` |
+| `FRIEND_LIST_RESULT` | S → C | `{ "friends": [ { "userId": 205, "username": "binh_tr", "email": "binh@gmail.com", "displayName": "Tran Binh", "avatarUrl": null, "status": "ONLINE|OFFLINE", "lastSeenAt": 1763991900000 } ], "pending": [ { "userId": 101, "username": "an_ng", "displayName": "Nguyen An", "avatarUrl": null, "direction": "INCOMING|OUTGOING", "createdAt": 1763992000100 } ] }` (`email` chỉ lộ cho bạn đã `ACCEPTED`) |
+| *(ghi chú)* | | `PRESENCE_UPDATE` (mục D) giờ cũng được gửi cho bạn bè dù chưa chung hội thoại. Mọi gói trên yêu cầu đã đăng nhập (`ERR_AUTH_001`). Không thêm mã lỗi mới. |
+
+#### F. Gọi thoại 1-1 qua UDP & Chia sẻ màn hình (Phiên 2) — chỉ báo hiệu đi Port 5000; âm thanh đi UDP trực tiếp giữa 2 client, khung hình đi Port 5001
+| Type | Hướng | Payload chính |
+| :--- | :---: | :--- |
+| `CALL_INVITE` | C → S | `{ "callId": "uuid-v4", "conversationId": 12, "calleeId": 205, "callerUdpPort": 53012 }` (`conversationId` tùy chọn, có thì cả hai phải là thành viên → `ERR_CHAT_001`). `callId` không phải UUID / cổng ngoài 1..65535 / tự gọi mình → `ERR_CHAT_002`; người nhận không tồn tại → `ERR_CHAT_003`. Phản hồi (cùng `requestId`): `CALL_INVITE { "callId", "state": "RINGING" }` **hoặc** `CALL_BUSY`. |
+| `CALL_BUSY` | S → C | `{ "callId": "uuid", "reason": "BUSY|OFFLINE" }` — trả thay cho phản hồi INVITE khi người nhận offline, người nhận hoặc chính người gọi đang trong cuộc gọi khác. |
+| `CALL_INCOMING` | S → C (push) | `{ "callId", "conversationId", "caller": { "userId", "username", "displayName", "avatarUrl" }, "callerIp": "192.168.1.10", "callerUdpPort": 53012 }` (IP do Server lấy từ kết nối TLS của người gọi) |
+| `CALL_ACCEPT` | C → S | `{ "callId", "calleeUdpPort": 53020 }` → phản hồi `CALL_ACCEPT { "callId", "state": "ACTIVE" }`; Server đẩy cho người gọi `CALL_ACCEPT { "callId", "calleeId", "calleeIp", "calleeUdpPort" }`. Cuộc gọi không còn / không phải người nhận → `ERR_CHAT_003`. |
+| `CALL_REJECT` | C → S | `{ "callId" }` (người nhận từ chối khi đang đổ chuông; không phản hồi). Server đẩy `CALL_REJECT { "callId", "reason": "REJECTED" }` cho người gọi. |
+| `CALL_END` | C ↔ S | C → S: `{ "callId" }` (người gọi hủy khi đang đổ chuông, hoặc một bên cúp máy; không phản hồi). S → C (push cho bên còn lại): `{ "callId", "reason": "HANGUP|NO_ANSWER|DISCONNECTED" }`. `NO_ANSWER` sau 45 s đổ chuông; `DISCONNECTED` khi một bên mất kết nối/đăng xuất/bị đá. |
+| `SCREEN_SHARE_START` | C → S | `{ "conversationId": 12 }` — thành viên hội thoại P2P hoặc Group. Mỗi hội thoại tối đa 1 người trình chiếu, mỗi người chỉ phát ở 1 hội thoại: vi phạm → `ERR_CHAT_002`; không phải thành viên → `ERR_CHAT_001`. Phản hồi `SCREEN_SHARE_STATE`. |
+| `SCREEN_SHARE_STOP` | C → S | `{ "conversationId": 12 }` — chỉ người đang phát (khác → `ERR_CHAT_001`); chưa ai phát thì idempotent. Phản hồi `SCREEN_SHARE_STATE` với `sharing:false`. |
+| `SCREEN_SHARE_STATE` | S → C | `{ "conversationId": 12, "sharing": true, "sharerId": 101, "sharerName": "Nguyen An" }` — phản hồi START/STOP và push cho các thành viên online khi phiên bắt đầu/kết thúc (kể cả khi người phát mất kết nối). `sharing:false` kèm `sharerId`/`sharerName` của người vừa dừng. |
+
+**UDP thoại (không qua Server):** mỗi client mở `DatagramSocket(0)` (cổng ngẫu nhiên, chạy được nhiều client trên cùng máy) và gửi cổng đó qua `CALL_INVITE` / `CALL_ACCEPT`. Gói UDP = 12 byte header `[magic int32 0x5A564F43 "ZVOC" | seq int32 | timestamp ms int32]` (big-endian) + 640 byte PCM (20 ms, 16 kHz, 16-bit, mono, little-endian: `AudioFormat(16000, 16, 1, true, false)`) = 652 byte. Bên nhận bỏ gói sai magic/độ dài và gói có `seq` không lớn hơn `seq` đã nhận (trễ/đảo/trùng); jitter buffer đợi 3 khung rồi mới phát.
+
+**Port 5001 — chia sẻ màn hình** (header `ZLCH` như §2.1, JSON header `{ "transferToken": "...", "conversationId": 12 }`; server trả 1 dòng JSON `{"status":"OK"}` hoặc `{"status":"ERROR","code":"ERR_*","message":"..."}`):
+- `0x04 SCREEN_FRAME_PUSH` — chỉ người đang phát (đã `SCREEN_SHARE_START`) → không phải người phát `ERR_CHAT_001`, đã có kênh đẩy `ERR_CHAT_002`. Sau `OK`, client gửi liên tục `[int32 độ dài | JPEG]`; độ dài `0` = dừng. JPEG ≤ 1 500 000 byte và phải bắt đầu bằng `FF D8 FF`, vi phạm hoặc đứt kết nối = Server dừng phiên và phát `SCREEN_SHARE_STATE sharing:false`.
+- `0x05 SCREEN_FRAME_SUBSCRIBE` — thành viên hội thoại (người ngoài → `ERR_CHAT_001`; không ai đang phát → `ERR_CHAT_003`). Sau `OK` Server ghi `[int32 độ dài | JPEG]` cho tới khi phiên kết thúc rồi ghi độ dài `0` và đóng. Relay theo **latest-frame-wins**: hàng đợi 2 khung/người xem, đầy thì bỏ khung cũ nhất nên người xem chậm không làm trễ người phát hay người xem khác.
+- Client phát: `java.awt.Robot` 6 FPS, thu nhỏ giữ tỷ lệ rộng tối đa 1280 px, JPEG quality 0.60. Token sai/hết hạn → `ERR_MEDIA_003`.
+
 ### 1.3 Cấu trúc đối tượng chuẩn nhúng trong Message
 ```json
 {
@@ -121,6 +155,7 @@
   - `0x01` (`UPLOAD`): Client gửi header + stream đúng `fileSize` bytes → Server verify SHA-256 → Server trả 1 dòng JSON kết quả (`{"status":"UPLOAD_COMPLETE","attachmentId":"...","width":...,"height":...,"hasThumbnail":true}\n`) hoặc `{"status":"ERROR","code":"ERR_MEDIA_002","message":"..."}\n`.
   - `0x02` (`DOWNLOAD`): Client gửi header (`transferToken`, `attachmentId`, `offset` >= 0) → Server verify membership → Server trả 1 dòng JSON metadata (`{"status":"OK","remainingBytes":12345,"sha256":"..."}\n`) theo sau là đúng `remainingBytes` raw bytes.
   - `0x03` (`DOWNLOAD_THUMB`): Tương tự `0x02` nhưng tải bản thumbnail JPEG 320px.
+  - `0x04` (`SCREEN_FRAME_PUSH`) / `0x05` (`SCREEN_FRAME_SUBSCRIBE`): kết nối sống lâu để đẩy / nhận khung hình chia sẻ màn hình — xem §1.2.F.
 
 ### 2.2 Giới hạn dung lượng & định dạng Media
 | Loại (`msgType`) | Dung lượng tối đa | MIME / Định dạng hợp lệ | Yêu cầu kiểm tra đặc biệt |

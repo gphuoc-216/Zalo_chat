@@ -178,6 +178,22 @@ public final class MediaService implements AutoCloseable {
     return n;
   }
 
+  // ------------------------------------------------------------ chia sẻ màn hình (Port 5001, OpCode 0x04/0x05)
+
+  private volatile ScreenShareService screenShare;
+
+  /** ControlServer gắn dịch vụ chia sẻ màn hình vào đây để BinaryMediaServer (cùng giữ MediaService) dùng chung trạng thái phiên. */
+  public void setScreenShare(ScreenShareService s) {
+    this.screenShare = s;
+  }
+
+  /** @throws AuthException ERR_CHAT_002 nếu máy chủ chưa bật chia sẻ màn hình. */
+  public ScreenShareService screenShare() {
+    ScreenShareService s = screenShare;
+    if (s == null) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Máy chủ chưa bật chia sẻ màn hình");
+    return s;
+  }
+
   // ------------------------------------------------------------ Port 5001 helpers
 
   /** @throws AuthException ERR_MEDIA_003 nếu token sai chữ ký hoặc hết hạn. */

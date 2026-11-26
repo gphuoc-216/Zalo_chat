@@ -31,7 +31,6 @@ import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.image.Image;
@@ -116,23 +115,20 @@ final class MediaBubbles {
 
   /** Thẻ tin đang tải lên (tin tạm): tên, dung lượng, thanh tiến trình %, nút Hủy. */
   Node uploading(Item it, State st, Runnable onCancel) {
-    Label icon = new Label(icon(it.type()));
-    icon.getStyleClass().add("file-icon");
     Label name = new Label(it.name());
     name.getStyleClass().add("file-name");
-    name.setMaxWidth(240);
+    name.setMaxWidth(220);
     Label sub = new Label();
     sub.getStyleClass().add("file-size");
     sub.textProperty().bind(Bindings.createStringBinding(() -> st.status.get().isEmpty() ? human(it.size()) : st.status.get(), st.status));
-    ProgressBar bar = new ProgressBar();
-    bar.progressProperty().bind(st.progress);
-    bar.setPrefWidth(240);
-    Button cancel = new Button("✕");
+    Button cancel = new Button();
+    cancel.setGraphic(Icons.of(Icons.CLOSE, 14));
     cancel.getStyleClass().add("icon-btn");
+    cancel.setTooltip(new javafx.scene.control.Tooltip("Hủy gửi"));
     cancel.setOnAction(e -> onCancel.run());
-    HBox top = new HBox(10, icon, new VBox(2, name, sub), spacer(), cancel);
+    HBox top = new HBox(10, typeBadge(it), new VBox(2, name, sub), spacer(), cancel);
     top.setAlignment(Pos.CENTER_LEFT);
-    VBox box = new VBox(6, top, bar);
+    VBox box = new VBox(8, top, thinBar(st.progress, 250));
     box.getStyleClass().add("media-card");
     return box;
   }
@@ -141,30 +137,30 @@ final class MediaBubbles {
 
   private Node file(Item it) {
     State st = state(it.id());
-    Label icon = new Label(icon("FILE"));
-    icon.getStyleClass().add("file-icon");
     Label name = new Label(it.name());
     name.getStyleClass().add("file-name");
-    name.setMaxWidth(240);
+    name.setMaxWidth(200);
     Label sub = new Label();
     sub.getStyleClass().add("file-size");
     sub.textProperty().bind(Bindings.createStringBinding(() -> st.status.get().isEmpty() ? human(it.size()) : human(it.size()) + " · " + st.status.get(), st.status));
     Button dl = new Button();
-    dl.getStyleClass().add("primary-small");
-    dl.textProperty().bind(Bindings.when(st.busy).then("Hủy").otherwise(Bindings.createStringBinding(() -> st.saved != null ? "Mở" : "⬇ Tải xuống", st.status, st.busy)));
+    dl.getStyleClass().addAll("mini", "mini-primary");
+    dl.textProperty().bind(Bindings.when(st.busy).then("Hủy").otherwise(Bindings.createStringBinding(() -> st.saved != null ? "Mở" : "Tải xuống", st.status, st.busy)));
+    Node dlIcon = Icons.of(Icons.DOWNLOAD, 14, "#FFFFFF");
+    Node xIcon = Icons.of(Icons.CLOSE, 14, "#FFFFFF");
+    Node openIcon = Icons.of(Icons.FILE, 14, "#FFFFFF");
+    dl.graphicProperty().bind(Bindings.createObjectBinding(() -> st.busy.get() ? xIcon : st.saved != null ? openIcon : dlIcon, st.status, st.busy));
     dl.setOnAction(e -> {
       if (st.busy.get()) st.cancel.set(true);
       else if (st.saved != null && Files.exists(st.saved)) openExternally(st.saved, st);
       else saveFile(it, st);
     });
-    ProgressBar bar = new ProgressBar();
-    bar.progressProperty().bind(st.progress);
-    bar.setPrefWidth(250);
+    Node bar = thinBar(st.progress, 250);
     bar.visibleProperty().bind(st.busy);
     bar.managedProperty().bind(st.busy);
-    HBox top = new HBox(10, icon, new VBox(2, name, sub), spacer(), dl);
+    HBox top = new HBox(10, typeBadge(it), new VBox(2, name, sub), spacer(), dl);
     top.setAlignment(Pos.CENTER_LEFT);
-    VBox box = new VBox(6, top, bar);
+    VBox box = new VBox(8, top, bar);
     box.getStyleClass().add("media-card");
     return box;
   }
@@ -196,7 +192,8 @@ final class MediaBubbles {
     iv.setFitWidth(w);
     iv.setFitHeight(h);
     iv.setPreserveRatio(true);
-    Label ph = new Label(it.hasThumb() ? "⏳" : "🖼");
+    Label ph = new Label();
+    ph.setGraphic(Icons.of(Icons.IMAGE, 30, "#9AA8BC"));
     ph.getStyleClass().add("img-placeholder");
     StackPane box = new StackPane(ph, iv);
     box.setPrefSize(w, h);
@@ -213,7 +210,7 @@ final class MediaBubbles {
       cache.thumbnail(it.id(), target -> app.media().download(it.id(), true, target, null, null)).whenComplete((p, err) -> {
         if (err != null) {
           log.debug("thumbnail {}: {}", it.id(), err.toString());
-          Platform.runLater(() -> ph.setText("⚠"));
+          Platform.runLater(() -> ph.setGraphic(Icons.of(Icons.WARNING, 30, "#E0A030")));
           return;
         }
         Platform.runLater(() -> {
@@ -243,7 +240,8 @@ final class MediaBubbles {
     StackPane center = new StackPane(sp, new VBox(8, spin, msg));
     ((VBox) center.getChildren().get(1)).setAlignment(Pos.CENTER);
     center.setStyle("-fx-background-color: black;");
-    Button save = new Button("💾 Lưu ảnh");
+    Button save = new Button("Lưu ảnh");
+    save.setGraphic(Icons.of(Icons.DOWNLOAD, 14, "#1b2733"));
     save.setDisable(true);
     Button close = new Button("Đóng");
     close.setOnAction(e -> st.close());
@@ -286,18 +284,21 @@ final class MediaBubbles {
 
   private Node video(Item it) {
     State st = state(it.id());
-    Label play = new Label("▶");
+    StackPane play = new StackPane(Icons.of(Icons.PLAY, 26, "#FFFFFF"));
     play.getStyleClass().add("video-play");
+    play.setMinSize(56, 56);
+    play.setMaxSize(56, 56);
     Label title = new Label(it.name());
     title.getStyleClass().add("video-title");
-    title.setMaxWidth(280);
+    title.setMaxWidth(260);
+    title.setAlignment(Pos.CENTER);
     Label meta = new Label();
     meta.getStyleClass().add("video-meta");
+    meta.setMaxWidth(Double.MAX_VALUE);
+    meta.setAlignment(Pos.CENTER);
     meta.textProperty().bind(Bindings.createStringBinding(
         () -> (it.durationMs() != null ? mmss(it.durationMs()) + " · " : "") + human(it.size()) + (st.status.get().isEmpty() ? "" : " · " + st.status.get()), st.status));
-    ProgressBar bar = new ProgressBar();
-    bar.progressProperty().bind(st.progress);
-    bar.setPrefWidth(280);
+    Node bar = thinBar(st.progress, 260);
     bar.visibleProperty().bind(st.busy);
     bar.managedProperty().bind(st.busy);
     VBox box = new VBox(8, play, title, meta, bar);
@@ -334,13 +335,13 @@ final class MediaBubbles {
     if (st.totalMs.get() == 0 && it.durationMs() != null) st.totalMs.set(it.durationMs());
     Button btn = new Button();
     btn.getStyleClass().add("voice-btn");
-    btn.textProperty().bind(Bindings.when(st.playing).then("⏸").otherwise("▶"));
+    Node playIcon = Icons.of(Icons.PLAY, 16, "#FFFFFF");
+    Node pauseIcon = Icons.of(Icons.PAUSE, 16, "#FFFFFF");
+    btn.graphicProperty().bind(Bindings.when(st.playing).then(pauseIcon).otherwise(playIcon));
     btn.disableProperty().bind(st.busy);
     btn.setOnAction(e -> playSound(it, st));
-    ProgressBar bar = new ProgressBar();
-    bar.setPrefWidth(160);
-    bar.progressProperty().bind(Bindings.createDoubleBinding(
-        () -> st.busy.get() ? st.progress.get() : st.totalMs.get() > 0 ? Math.min(1.0, st.posMs.get() / (double) st.totalMs.get()) : 0, st.posMs, st.totalMs, st.busy, st.progress));
+    Node bar = thinBar(Bindings.createDoubleBinding(
+        () -> st.busy.get() ? st.progress.get() : st.totalMs.get() > 0 ? Math.min(1.0, st.posMs.get() / (double) st.totalMs.get()) : 0, st.posMs, st.totalMs, st.busy, st.progress), 150);
     Label time = new Label();
     time.getStyleClass().add("voice-time");
     time.textProperty().bind(Bindings.createStringBinding(() -> mmss(st.posMs.get()) + " / " + mmss(st.totalMs.get()), st.posMs, st.totalMs));
@@ -433,13 +434,62 @@ final class MediaBubbles {
     return r;
   }
 
-  static String icon(String type) {
-    return switch (type) {
-      case "IMAGE" -> "🖼";
-      case "VIDEO" -> "🎬";
-      case "SOUND" -> "🎤";
-      default -> "📄";
-    };
+  /** Ô icon loại tệp có màu rõ ràng (PDF đỏ, Word xanh, Excel lục, nén cam, video tím, âm thanh lục...). */
+  static Node typeBadge(Item it) {
+    String color;
+    String icon;
+    switch (it.type()) {
+      case "VIDEO" -> {
+        color = "#7C3AED";
+        icon = Icons.VIDEO;
+      }
+      case "SOUND" -> {
+        color = "#16A34A";
+        icon = Icons.AUDIO;
+      }
+      case "IMAGE" -> {
+        color = "#0EA5E9";
+        icon = Icons.IMAGE;
+      }
+      default -> {
+        color = fileColor(it.name());
+        icon = Icons.FILE;
+      }
+    }
+    StackPane b = new StackPane(Icons.of(icon, 22, "#FFFFFF"));
+    b.setMinSize(44, 44);
+    b.setPrefSize(44, 44);
+    b.setMaxSize(44, 44);
+    b.setStyle("-fx-background-color: " + color + "; -fx-background-radius: 10;");
+    return b;
+  }
+
+  private static String fileColor(String name) {
+    String n = name.toLowerCase(Locale.ROOT);
+    if (n.endsWith(".pdf")) return "#E5484D";
+    if (n.matches(".*\\.(docx?|rtf)$")) return "#2B6CD9";
+    if (n.matches(".*\\.(xlsx?|csv)$")) return "#1F9D55";
+    if (n.matches(".*\\.(pptx?)$")) return "#E8590C";
+    if (n.matches(".*\\.(zip|rar|7z|tar|gz)$")) return "#F59E0B";
+    if (n.matches(".*\\.(txt|md|log)$")) return "#64748B";
+    return "#5B7DB1";
+  }
+
+  /** Thanh tiến trình mảnh bo tròn (cao 6px; nền #D6E4FF, phần đã chạy #0068FF) thay cho ProgressBar mặc định của JavaFX. */
+  static Node thinBar(javafx.beans.value.ObservableValue<? extends Number> progress, double width) {
+    Region track = new Region();
+    track.getStyleClass().add("thin-track");
+    Region fill = new Region();
+    fill.getStyleClass().add("thin-fill");
+    fill.setMinHeight(6);
+    fill.setMaxHeight(6);
+    fill.maxWidthProperty().bind(Bindings.createDoubleBinding(() -> Math.max(0, Math.min(1, progress.getValue().doubleValue())) * width, progress));
+    StackPane box = new StackPane(track, fill);
+    StackPane.setAlignment(fill, Pos.CENTER_LEFT);
+    box.setMinSize(width, 6);
+    box.setPrefSize(width, 6);
+    box.setMaxSize(width, 6);
+    return box;
   }
 
   static String human(long bytes) {

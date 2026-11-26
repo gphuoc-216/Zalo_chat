@@ -5,11 +5,14 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zalochat.server.config.SslContextFactory;
 import com.zalochat.server.service.AuthService.AuthException;
 import com.zalochat.server.service.MediaService;
+import com.zalochat.server.service.ScreenShareService;
 import com.zalochat.shared.protocol.BinaryHeader;
 import com.zalochat.shared.protocol.ErrorCode;
 import com.zalochat.shared.util.JsonUtil;
 import com.zalochat.shared.util.MagicBytesUtil;
 import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,7 +37,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Port 5001: TLS 1.2/1.3 + khung nhị phân ZLCH (docs/API-CONTRACTS §2.1). Mỗi kết nối phục vụ đúng 1 thao tác
- * (UPLOAD / DOWNLOAD / DOWNLOAD_THUMB) rồi đóng. Luôn stream bằng buffer cố định 64 KB — không đọc cả tệp vào RAM.
+ * (UPLOAD / DOWNLOAD / DOWNLOAD_THUMB) rồi đóng; riêng SCREEN_FRAME_PUSH / SUBSCRIBE giữ kết nối dài và chạy ở executor riêng. Luôn stream bằng buffer cố định 64 KB — không đọc cả tệp vào RAM.
  */
 public final class BinaryMediaServer implements AutoCloseable {
 
@@ -54,6 +57,15 @@ public final class BinaryMediaServer implements AutoCloseable {
             t.setDaemon(true);
             return t;
           });
+  /** Kết nối chia sẻ màn hình sống lâu: tách khỏi mediaExecutor để không chiếm hết luồng upload/download. */
+  private final ExecutorService screenExecutor =
+      Executors.newCachedThreadPool(
+          r -> {
+            Thread t = new Thread(r, "screen-io");
+            t.setDaemon(true);
+            return t;
+          });
+  static final int MAX_SCREEN_FRAME = 1_500_000; // JPEG 1280px q0.6 chỉ ~35-70 KB; chặn khung bất thường
   private final Semaphore bigVideoSlots = new Semaphore(8); // Video > 20 MB truyền đồng thời tối đa 8
   private volatile SSLServerSocket serverSocket;
 
@@ -90,7 +102,8 @@ public final class BinaryMediaServer implements AutoCloseable {
   }
 
   private void handle(SSLSocket sock) {
-    try (sock) {
+    boolean handedOver = false;
+    try {
       sock.setSoTimeout(IO_TIMEOUT_MS);
       sock.startHandshake();
       InputStream in = new BufferedInputStream(sock.getInputStream(), CHUNK);
@@ -101,6 +114,20 @@ public final class BinaryMediaServer implements AutoCloseable {
           case UPLOAD -> upload(sock, in, out, h.json());
           case DOWNLOAD -> download(out, h.json(), false);
           case DOWNLOAD_THUMB -> download(out, h.json(), true);
+          case SCREEN_FRAME_PUSH, SCREEN_FRAME_SUBSCRIBE -> {
+            ScreenShareService screen = media.screenShare();
+            long uid = media.verifyToken(h.json().path("transferToken").asText(null));
+            long conv = h.json().path("conversationId").asLong(0);
+            if (h.opCode() == BinaryHeader.OpCode.SCREEN_FRAME_PUSH) {
+              ScreenShareService.Share share = screen.attachPusher(uid, conv);
+              handedOver = true;
+              screenExecutor.execute(() -> pushLoop(sock, in, out, screen, share));
+            } else {
+              ScreenShareService.Subscriber sub = screen.subscribe(uid, conv);
+              handedOver = true;
+              screenExecutor.execute(() -> subscribeLoop(sock, out, screen, conv, sub));
+            }
+          }
         }
       } catch (AuthException e) {
         replyError(out, e.code, e.getMessage());
@@ -111,6 +138,75 @@ public final class BinaryMediaServer implements AutoCloseable {
       }
     } catch (IOException e) {
       log.debug("media connection ended: {}", e.toString());
+    } finally {
+      if (!handedOver) closeQuietly(sock);
+    }
+  }
+
+  // ------------------------------------------- 0x04 SCREEN_FRAME_PUSH / 0x05 SCREEN_FRAME_SUBSCRIBE
+
+  /** Người phát: nhận chuỗi [int32 độ dài | JPEG] (độ dài 0 = dừng) và relay cho người xem. Đứt kết nối = dừng phiên. */
+  private void pushLoop(SSLSocket sock, InputStream in, OutputStream out, ScreenShareService screen, ScreenShareService.Share share) {
+    try {
+      share.setPusherConnection(sock);
+      writeLine(out, JsonUtil.MAPPER.createObjectNode().put("status", "OK"));
+      DataInputStream d = new DataInputStream(in);
+      while (true) {
+        int len = d.readInt();
+        if (len == 0) break; // người phát chủ động dừng
+        if (len < 0 || len > MAX_SCREEN_FRAME) {
+          log.info("Khung hình màn hình sai kích thước ({}), ngắt kênh đẩy", len);
+          break;
+        }
+        byte[] frame = new byte[len];
+        d.readFully(frame);
+        if (len < 3 || (frame[0] & 0xFF) != 0xFF || (frame[1] & 0xFF) != 0xD8 || (frame[2] & 0xFF) != 0xFF) { // không phải JPEG
+          log.info("Khung hình không phải JPEG, ngắt kênh đẩy");
+          break;
+        }
+        screen.relay(share, frame);
+      }
+    } catch (IOException e) {
+      log.debug("screen push ended: {}", e.toString());
+    } finally {
+      screen.pusherEnded(share);
+      closeQuietly(sock);
+    }
+  }
+
+  /** Người xem: trả {"status":"OK"} rồi ghi từng khung mới nhất; phiên kết thúc → ghi độ dài 0 và đóng. */
+  private void subscribeLoop(SSLSocket sock, OutputStream out, ScreenShareService screen, long conv, ScreenShareService.Subscriber sub) {
+    try {
+      sock.setSoTimeout(0);
+      writeLine(out, JsonUtil.MAPPER.createObjectNode().put("status", "OK"));
+      DataOutputStream d = new DataOutputStream(out);
+      while (!sock.isClosed()) {
+        byte[] f = sub.next(1_000);
+        if (f == null) continue;
+        if (f == ScreenShareService.Subscriber.END) {
+          d.writeInt(0);
+          d.flush();
+          break;
+        }
+        d.writeInt(f.length);
+        d.write(f);
+        d.flush();
+      }
+    } catch (IOException e) {
+      log.debug("screen viewer ended: {}", e.toString());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } finally {
+      screen.unsubscribe(conv, sub);
+      closeQuietly(sock);
+    }
+  }
+
+  private static void closeQuietly(SSLSocket sock) {
+    try {
+      sock.close();
+    } catch (IOException e) {
+      log.debug("close media socket: {}", e.toString());
     }
   }
 
@@ -250,5 +346,6 @@ public final class BinaryMediaServer implements AutoCloseable {
       }
     }
     mediaExecutor.shutdownNow();
+    screenExecutor.shutdownNow();
   }
 }

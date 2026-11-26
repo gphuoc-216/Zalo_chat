@@ -2,6 +2,7 @@ package com.zalochat.server.service;
 
 import com.zalochat.server.config.DbPool;
 import com.zalochat.server.dao.ConversationDAO;
+import com.zalochat.server.dao.FriendDAO;
 import com.zalochat.server.network.ClientSession;
 import com.zalochat.shared.protocol.Packet;
 import com.zalochat.shared.protocol.PacketType;
@@ -27,6 +28,7 @@ public final class PresenceService implements AutoCloseable {
   private final long scanIntervalMs;
   private final long timeoutMs;
   private final ConversationDAO convDao = new ConversationDAO();
+  private final FriendDAO friendDao = new FriendDAO();
   private final ScheduledExecutorService scanner =
       Executors.newSingleThreadScheduledExecutor(
           r -> {
@@ -66,7 +68,11 @@ public final class PresenceService implements AutoCloseable {
   public void announce(long userId, String status, long lastSeenAt) {
     Set<Long> audience;
     try {
-      audience = pool.read(c -> convDao.coMemberIds(c, userId));
+      audience = pool.read(c -> {
+        Set<Long> ids = new java.util.LinkedHashSet<>(convDao.coMemberIds(c, userId));
+        ids.addAll(friendDao.friendIds(c, userId)); // bạn bè chưa nhắn tin vẫn thấy chấm Online
+        return ids;
+      });
     } catch (SQLException e) {
       log.warn("Không lấy được danh sách người chung hội thoại để báo presence: {}", e.getMessage());
       return;

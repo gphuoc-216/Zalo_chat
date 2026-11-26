@@ -38,7 +38,7 @@ import javax.net.ssl.SSLException;
 /** Điều hướng màn hình + sở hữu kết nối TLS tới server. Mọi I/O mạng chạy trên executor nền. */
 public class ClientApp extends Application implements TlsControlClient.Listener {
 
-  public record UserInfo(long userId, String username, String displayName, long serverTimeMs) {}
+  public record UserInfo(long userId, String username, String displayName, long serverTimeMs, String email) {}
 
   private final ExecutorService executor =
       Executors.newCachedThreadPool(
@@ -112,7 +112,7 @@ public class ClientApp extends Application implements TlsControlClient.Listener 
   public void showMain(UserInfo user) {
     ChatMainController ui = new ChatMainController(this);
     chat = ui;
-    setScreen(ui.view(user), 1040, 680, ui::onPush);
+    setScreen(ui.view(user), 1200, 720, ui::onPush);
     loggedIn = true;
     startHeartbeat();
   }

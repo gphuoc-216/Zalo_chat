@@ -7,6 +7,8 @@ import com.zalochat.shared.protocol.BinaryHeader.OpCode;
 import com.zalochat.shared.util.HashUtil;
 import com.zalochat.shared.util.JsonUtil;
 import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -203,6 +205,114 @@ public final class TlsBinaryClient {
       Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
     }
     return target;
+  }
+
+  // ------------------------------------------------- chia sẻ màn hình (0x04 / 0x05)
+
+  /** Kênh đẩy khung hình của người trình chiếu: mỗi khung = [int32 độ dài | JPEG]. */
+  public static final class ScreenPush implements AutoCloseable {
+    private final SSLSocket socket;
+    private final DataOutputStream out;
+
+    private ScreenPush(SSLSocket socket) throws IOException {
+      this.socket = socket;
+      this.out = new DataOutputStream(new java.io.BufferedOutputStream(socket.getOutputStream(), CHUNK));
+    }
+
+    public synchronized void send(byte[] jpeg) throws IOException {
+      out.writeInt(jpeg.length);
+      out.write(jpeg);
+      out.flush();
+    }
+
+    /** Gửi khung độ dài 0 (báo dừng) rồi đóng; idempotent. */
+    @Override
+    public synchronized void close() {
+      try {
+        if (!socket.isClosed()) {
+          out.writeInt(0);
+          out.flush();
+        }
+      } catch (IOException ignored) {
+        // server đã đóng trước: không còn gì để báo
+      }
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // đã đóng
+      }
+    }
+  }
+
+  /** Kênh nhận khung hình của người xem. */
+  public static final class ScreenSubscription implements AutoCloseable {
+    private final SSLSocket socket;
+    private final DataInputStream in;
+
+    private ScreenSubscription(SSLSocket socket, InputStream in) {
+      this.socket = socket;
+      this.in = new DataInputStream(in);
+    }
+
+    /** Blocking. @return JPEG kế tiếp; null khi phiên chia sẻ kết thúc (khung độ dài 0, server đóng hoặc {@link #close()} từ luồng khác). */
+    public byte[] readFrame() throws IOException {
+      try {
+        int len = in.readInt();
+        if (len == 0) return null;
+        if (len < 0 || len > 4_000_000) throw new IOException("Khung hình không hợp lệ");
+        byte[] frame = new byte[len];
+        in.readFully(frame);
+        return frame;
+      } catch (EOFException | java.net.SocketException e) {
+        return null;
+      }
+    }
+
+    @Override
+    public void close() {
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // đã đóng
+      }
+    }
+  }
+
+  /** Người trình chiếu (đã SCREEN_SHARE_START trên Port 5000) mở kênh đẩy. @throws ClientMediaException khi server từ chối (vd. ERR_CHAT_001). */
+  public ScreenPush openScreenPush(long conversationId) throws IOException {
+    return new ScreenPush(openScreen(OpCode.SCREEN_FRAME_PUSH, conversationId, 30_000).socket());
+  }
+
+  /** Thành viên hội thoại mở kênh xem. @throws ClientMediaException ERR_CHAT_001 (không phải thành viên) / ERR_CHAT_003 (không ai đang chia sẻ). */
+  public ScreenSubscription openScreenSubscribe(long conversationId) throws IOException {
+    OpenedScreen o = openScreen(OpCode.SCREEN_FRAME_SUBSCRIBE, conversationId, 0);
+    return new ScreenSubscription(o.socket(), o.in());
+  }
+
+  private record OpenedScreen(SSLSocket socket, InputStream in) {}
+
+  private OpenedScreen openScreen(OpCode op, long conversationId, int soTimeoutMs) throws IOException {
+    for (int attempt = 0; ; attempt++) {
+      SSLSocket s = connect();
+      try {
+        Map<String, Object> h = new LinkedHashMap<>();
+        h.put("transferToken", token(attempt > 0));
+        h.put("conversationId", conversationId);
+        new BinaryHeader(op, JsonUtil.toTree(h)).writeTo(s.getOutputStream());
+        InputStream in = new BufferedInputStream(s.getInputStream(), CHUNK);
+        JsonNode r = readLine(in);
+        if (!"OK".equals(r.path("status").asText())) throw error(r);
+        s.setSoTimeout(soTimeoutMs);
+        return new OpenedScreen(s, in);
+      } catch (ClientMediaException e) {
+        s.close();
+        if (attempt == 0 && "ERR_MEDIA_003".equals(e.code)) continue; // token hết hạn: làm mới rồi thử lại 1 lần
+        throw e;
+      } catch (IOException | RuntimeException e) {
+        s.close();
+        throw e;
+      }
+    }
   }
 
   // ----------------------------------------------------------------- helpers

@@ -1,6 +1,7 @@
 package com.zalochat.client.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zalochat.client.ClientApp;
 import com.zalochat.client.media.AudioRecorder;
 import com.zalochat.client.media.ClientMediaException;
@@ -20,6 +21,7 @@ import java.util.ArrayDeque;
 import java.util.Locale;
 import javax.imageio.ImageIO;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -49,7 +51,13 @@ import javafx.scene.paint.Color;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
 import javafx.scene.Parent;
+import javafx.event.Event;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Dialog;
+import javafx.scene.input.MouseEvent;
+import javafx.geometry.Side;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
@@ -57,7 +65,6 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TextField;
-import javafx.scene.control.TextInputDialog;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
@@ -69,12 +76,13 @@ import javafx.stage.Popup;
 import javafx.util.Duration;
 
 /**
- * Giao diện chat 2 cột kiểu Zalo (F02, F03, F05, F06, F11, F12). Mọi I/O mạng chạy qua ClientApp.async (luồng nền),
+ * Giao diện chat 3 cột kiểu Zalo PC: thanh điều hướng dọc | danh sách (Tin nhắn / Danh bạ) | khung chat (F02, F03, F05, F06, F11, F12). Mọi I/O mạng chạy qua ClientApp.async (luồng nền),
  * mọi cập nhật UI chạy trên FX thread (kết quả async và onPush đều đã được ClientApp đưa về FX thread).
  */
 public final class ChatMainController {
 
   private static final String[] REACTIONS = {"👍", "❤️", "😂", "😮", "😢", "😡"};
+  private static final String THUMB_UP = new String(Character.toChars(0x1F44D));
   private static final long GROUP_WINDOW_MS = 120_000; // gom tin cùng người gửi trong 2 phút
   private static final int PAGE = 30;
 
@@ -176,41 +184,71 @@ public final class ChatMainController {
   // ---------------------------------------------------------------- widgets
 
   private final ListView<Conv> convList = new ListView<>(convItems);
+  private enum Tab { MESSAGES, CONTACTS, LAN }
+
   private final ListView<JsonNode> userResults = new ListView<>();
   private final TextField userSearch = new TextField();
-  private final Label meName = new Label();
+  private final Button avatarBtn = new Button();
+  private final Map<Tab, Button> navBtns = new EnumMap<>(Tab.class);
+  private final Label msgBadge = new Label();
+  private final Label contactBadge = new Label();
+  private final StackPane listArea = new StackPane();
+  private final VBox contactsBox = new VBox(4);
+  private final ScrollPane contactsScroll = new ScrollPane(contactsBox);
+  private final List<JsonNode> friends = new ArrayList<>(); // FRIEND_LIST_RESULT.friends
+  private final List<JsonNode> pendings = new ArrayList<>(); // FRIEND_LIST_RESULT.pending (INCOMING / OUTGOING)
+  private Tab tab = Tab.MESSAGES;
+  private boolean searching;
+  private final Button callBtn = new Button();
+  private final Button shareBtn = new Button();
+  private final HBox shareBar = new HBox(10);
+  private final Label shareLabel = new Label();
+  private final Button shareAction = new Button();
+  private final StackPane headerAvatar = new StackPane();
+  private final Button searchBtn = new Button();
+  private final HBox searchRow = new HBox(8);
+  private final Button likeBtn = new Button();
+  private final Button previewBtn = new Button("Hiện xem trước");
+  private final Button allTab = new Button("Tất cả");
+  private final Button unreadTab = new Button("Chưa đọc");
+  private final HBox filterRow = new HBox(18);
+  private boolean unreadOnly;
+  private final CallController calls;
+  private final ScreenShareController shares;
   private final Label title = new Label("Chọn một hội thoại để bắt đầu");
   private final Label subtitle = new Label();
-  private final Button manageBtn = new Button("👥");
+  private final Button manageBtn = new Button();
   private final TextField historySearch = new TextField();
   private final ListView<JsonNode> searchResults = new ListView<>();
   private final Button latestBtn = new Button("↓ Về tin mới nhất");
   private final VBox msgBox = new VBox(2);
   private final ScrollPane scroll = new ScrollPane(msgBox);
   private final TextField input = new TextField();
-  private final Button sendBtn = new Button("Gửi");
-  private final Button emojiBtn = new Button("😊");
+  private final Button sendBtn = new Button();
+  private final Button emojiBtn = new Button();
   private final Label notice = ClientApp.message("notice");
   private final PauseTransition noticeTimer = new PauseTransition(Duration.seconds(4));
   private Popup emojiPopup;
   private final Label connBar = new Label("Mất kết nối - Đang kết nối lại...");
   private final Label typingLabel = new Label();
-  private final Button fileBtn = new Button("📎");
-  private final Button imageBtn = new Button("🖼");
-  private final Button videoBtn = new Button("🎬");
-  private final Button soundBtn = new Button("🎵");
-  private final Button micBtn = new Button("🎤");
+  private final Button fileBtn = new Button();
+  private final Button imageBtn = new Button();
+  private final Button videoBtn = new Button();
+  private final Button soundBtn = new Button();
+  private final Button micBtn = new Button();
   private final HBox recBar = new HBox(10);
   private final Label recTime = new Label("00:00");
   private final Canvas recWave = new Canvas(220, 34);
   private final ArrayDeque<Double> recLevels = new ArrayDeque<>();
   private final AudioRecorder recorder = new AudioRecorder();
   private final MediaBubbles media;
-  private HBox inputBar;
+  private Node inputBar;
   private Parent rootView;
   private BorderPane rootPane;
-  private Node sidebarNode;
+  private Node navNode;
+  private Node col2Node;
   private Node chatPaneNode;
+  private Node mainRow;
   private volatile LanUdpPane lan;
   private Timeline recTimer;
   private long recStartNanos;
@@ -219,6 +257,8 @@ public final class ChatMainController {
   public ChatMainController(ClientApp app) {
     this.app = app;
     this.media = new MediaBubbles(app, this::window);
+    this.calls = new CallController(app, this::window, this::toast);
+    this.shares = new ScreenShareController(app, this::window, this::toast, this::refreshShareBar, () -> me.userId());
   }
 
   private Window window() {
@@ -241,10 +281,13 @@ public final class ChatMainController {
     rootView = root;
     rootPane = root;
     root.getStyleClass().add("chat-root");
-    sidebarNode = buildSidebar();
+    navNode = buildNav();
+    col2Node = buildListColumn();
     chatPaneNode = buildChatPane();
-    root.setLeft(sidebarNode);
-    root.setCenter(chatPaneNode);
+    HBox.setHgrow(chatPaneNode, Priority.ALWAYS);
+    mainRow = new HBox(col2Node, chatPaneNode);
+    root.setLeft(navNode);
+    root.setCenter(mainRow);
     connBar.getStyleClass().add("conn-bar");
     connBar.setMaxWidth(Double.MAX_VALUE);
     connBar.setVisible(false);
@@ -263,93 +306,403 @@ public final class ChatMainController {
     tick.play();
     noticeTimer.setOnFinished(e -> notice.setText(""));
     refreshConvs();
+    refreshFriends();
+    selectTab(Tab.MESSAGES);
     return root;
   }
 
-  private Node buildSidebar() {
-    Label avatarHolder = new Label();
-    avatarHolder.setGraphic(Avatars.create(myName, me.userId(), 40));
-    meName.setText(myName);
-    meName.getStyleClass().add("me-name");
-    Button editName = new Button("✎");
-    editName.getStyleClass().add("icon-btn");
-    editName.setTooltip(new Tooltip("Đổi tên hiển thị"));
-    editName.setOnAction(e -> editProfile(avatarHolder));
-    Region sp = new Region();
-    HBox.setHgrow(sp, Priority.ALWAYS);
-    Button newGroup = new Button("＋👥");
-    newGroup.getStyleClass().add("icon-btn");
-    newGroup.setTooltip(new Tooltip("Tạo nhóm"));
-    newGroup.setOnAction(e -> GroupModal.showCreate(app, newGroup.getScene().getWindow(), this::refreshConvs));
-    HBox top = new HBox(8, avatarHolder, meName, sp, editName, newGroup);
-    top.setAlignment(Pos.CENTER_LEFT);
-    top.getStyleClass().add("side-top");
+  // ---------------------------------------------------------------- 3 cột kiểu Zalo PC
 
-    userSearch.setPromptText("Tìm bạn để nhắn tin...");
+  /** Cột 1: thanh điều hướng dọc ~64px nền xanh Zalo — avatar, tab Tin nhắn / Danh bạ / LAN (kèm huy hiệu), Đăng xuất. */
+  private Node buildNav() {
+    avatarBtn.setGraphic(Avatars.create(myName, me.userId(), 40));
+    avatarBtn.getStyleClass().add("nav-avatar");
+    avatarBtn.setTooltip(new Tooltip("Hồ sơ của tôi"));
+    avatarBtn.setOnAction(e -> showProfileDialog());
+    Region sp = new Region();
+    VBox.setVgrow(sp, Priority.ALWAYS);
+    Button logout = navButton(Icons.LOGOUT, "Đăng xuất");
+    logout.setOnAction(e -> app.logout());
+    VBox nav = new VBox(6, avatarBtn, navTab(Tab.MESSAGES, Icons.MESSAGE, "Tin nhắn", msgBadge), navTab(Tab.CONTACTS, Icons.CONTACTS, "Danh bạ", contactBadge), navTab(Tab.LAN, Icons.LAN, "Mạng LAN (UDP)", null), sp, logout);
+    nav.setAlignment(Pos.TOP_CENTER);
+    nav.getStyleClass().add("nav-bar");
+    nav.setPrefWidth(64);
+    nav.setMinWidth(64);
+    nav.setMaxWidth(64);
+    return nav;
+  }
+
+  /** Nút điều hướng chỉ có icon SVG trắng (tooltip tiếng Việt), nền bo tròn khi hover / đang chọn. */
+  private Button navButton(String icon, String tip) {
+    Button b = new Button();
+    b.setGraphic(Icons.of(icon, 24, "#FFFFFF"));
+    b.getStyleClass().add("nav-btn");
+    b.setTooltip(new Tooltip(tip));
+    b.setFocusTraversable(false);
+    return b;
+  }
+
+  private Node navTab(Tab t, String icon, String tip, Label badge) {
+    Button b = navButton(icon, tip);
+    b.setOnAction(e -> selectTab(t));
+    navBtns.put(t, b);
+    StackPane box = new StackPane(b);
+    if (badge != null) {
+      badge.getStyleClass().add("unread-badge");
+      badge.setVisible(false);
+      badge.setMouseTransparent(true);
+      StackPane.setAlignment(badge, Pos.TOP_RIGHT);
+      StackPane.setMargin(badge, new Insets(0, 2, 0, 0));
+      box.getChildren().add(badge);
+    }
+    return box;
+  }
+
+  private static void setBadge(Label l, long n) {
+    l.setText(n > 99 ? "99+" : String.valueOf(n));
+    l.setVisible(n > 0);
+  }
+
+  /** Huy hiệu đỏ: tổng tin chưa đọc (Tin nhắn) và số lời mời kết bạn đang chờ nhận (Danh bạ). */
+  private void updateBadges() {
+    setBadge(msgBadge, convs.values().stream().mapToLong(c -> c.unread).sum());
+    setBadge(contactBadge, pendings.stream().filter(q -> "INCOMING".equals(q.path("direction").asText())).count());
+  }
+
+  private void selectTab(Tab t) {
+    tab = t;
+    if (t == Tab.LAN) {
+      if (lan == null) lan = new LanUdpPane(me.username(), () -> selectTab(Tab.MESSAGES));
+      rootPane.setCenter(lan.view());
+    } else {
+      rootPane.setCenter(mainRow);
+      if (t == Tab.CONTACTS) refreshFriends();
+    }
+    showList();
+    navBtns.forEach((k, b) -> {
+      b.getStyleClass().remove("nav-active");
+      if (k == t) b.getStyleClass().add("nav-active");
+    });
+  }
+
+  /** Cột 2 hiển thị một trong ba danh sách: kết quả tìm kiếm (đè lên tất cả), Danh bạ, hoặc Hội thoại (kèm hàng lọc Tất cả / Chưa đọc). */
+  private void showList() {
+    userResults.setVisible(searching);
+    contactsScroll.setVisible(!searching && tab == Tab.CONTACTS);
+    convList.setVisible(!searching && tab != Tab.CONTACTS);
+    boolean filters = !searching && tab == Tab.MESSAGES;
+    filterRow.setVisible(filters);
+    filterRow.setManaged(filters);
+  }
+
+  /** Nút icon vuông bo góc dùng trong thanh công cụ (hover nền xám nhạt). */
+  private static Button toolBtn(Button b, String icon, double size, String tip) {
+    b.setGraphic(Icons.of(icon, size));
+    b.getStyleClass().add("tool-btn");
+    b.setTooltip(new Tooltip(tip));
+    b.setFocusTraversable(false);
+    b.managedProperty().bind(b.visibleProperty());
+    return b;
+  }
+
+  /** Cột 2 (310px): ô tìm kiếm bo tròn + Kết bạn + Tạo nhóm, hàng lọc Tất cả | Chưa đọc, rồi danh sách động theo tab. */
+  private Node buildListColumn() {
+    userSearch.setPromptText("Tìm kiếm (Gmail hoặc tên)");
+    userSearch.getStyleClass().add("search-field");
     PauseTransition debounce = new PauseTransition(Duration.millis(300));
     userSearch.textProperty().addListener((o, a, b) -> debounce.playFromStart());
     debounce.setOnFinished(e -> searchUsers());
+    userSearch.setOnAction(e -> {
+      debounce.stop();
+      searchUsers();
+    });
+    HBox.setHgrow(userSearch, Priority.ALWAYS);
+    HBox pill = new HBox(6, Icons.of(Icons.SEARCH, 16, "#7589A3"), userSearch);
+    pill.setAlignment(Pos.CENTER_LEFT);
+    pill.getStyleClass().add("search-pill");
+    HBox.setHgrow(pill, Priority.ALWAYS);
+    Button addFriend = toolBtn(new Button(), Icons.ADD_FRIEND, 20, "Kết bạn qua Gmail");
+    addFriend.setOnAction(e -> showAddFriendDialog());
+    Button newGroup = toolBtn(new Button(), Icons.ADD_GROUP, 20, "Tạo nhóm");
+    newGroup.setOnAction(e -> GroupModal.showCreate(app, newGroup.getScene().getWindow(), this::refreshConvs));
+    HBox bar = new HBox(6, pill, addFriend, newGroup);
+    bar.setAlignment(Pos.CENTER_LEFT);
+
+    for (Button t : new Button[] {allTab, unreadTab}) t.getStyleClass().add("filter-tab");
+    allTab.getStyleClass().add("filter-active");
+    allTab.setOnAction(e -> setUnreadOnly(false));
+    unreadTab.setOnAction(e -> setUnreadOnly(true));
+    filterRow.getChildren().addAll(allTab, unreadTab);
+    filterRow.setAlignment(Pos.CENTER_LEFT);
+    filterRow.setPadding(new Insets(0, 4, 0, 4));
 
     convList.setCellFactory(lv -> new ConvCell());
     convList.getStyleClass().add("conv-list");
-    userResults.setCellFactory(
-        lv -> new ListCell<>() {
-          @Override
-          protected void updateItem(JsonNode u, boolean empty) {
-            super.updateItem(u, empty);
-            if (empty || u == null) {
-              setGraphic(null);
-              setText(null);
-              return;
-            }
-            Label l = new Label(u.get("displayName").asText() + "  (@" + u.get("username").asText() + ")");
-            HBox row = new HBox(10, Avatars.create(u.get("displayName").asText(), u.get("userId").asLong(), 36), l);
-            row.setAlignment(Pos.CENTER_LEFT);
-            setGraphic(row);
-            setOnMouseClicked(ev -> startChatWith(u));
-          }
-        });
+    convList.setFixedCellSize(68);
+    userResults.setCellFactory(lv -> new UserHitCell());
     userResults.getStyleClass().add("conv-list");
     userResults.setVisible(false);
-    userResults.managedProperty().bind(userResults.visibleProperty());
+    contactsScroll.setFitToWidth(true);
+    contactsScroll.getStyleClass().add("contacts-scroll");
+    contactsBox.setPadding(new Insets(2));
+    contactsScroll.setVisible(false);
+    listArea.getChildren().addAll(convList, contactsScroll, userResults);
 
-    Button logout = new Button("Đăng xuất");
-    logout.getStyleClass().add("logout-light");
-    logout.setMaxWidth(Double.MAX_VALUE);
-    logout.setOnAction(e -> app.logout());
+    VBox col = new VBox(8, bar, filterRow, listArea);
+    VBox.setVgrow(listArea, Priority.ALWAYS);
+    col.getStyleClass().add("side-panel");
+    col.setPrefWidth(310);
+    col.setMinWidth(310);
+    col.setMaxWidth(310);
+    return col;
+  }
 
-    VBox lists = new VBox(convList, userResults);
-    VBox.setVgrow(convList, Priority.ALWAYS);
-    VBox.setVgrow(userResults, Priority.ALWAYS);
-    VBox.setVgrow(lists, Priority.ALWAYS);
-    Button lanBtn = new Button("🌐 Mạng LAN (UDP)");
-    lanBtn.getStyleClass().add("logout-light");
-    lanBtn.setMaxWidth(Double.MAX_VALUE);
-    lanBtn.setTooltip(new Tooltip("Chat trực tiếp trong mạng LAN không qua Server: quét peer, UDP P2P, phòng Multicast"));
-    lanBtn.setOnAction(e -> openLan());
-    VBox side = new VBox(10, top, userSearch, lists, lanBtn, logout);
-    side.getStyleClass().add("side-panel");
-    side.setPrefWidth(320);
-    side.setMinWidth(320);
-    return side;
+  private void setUnreadOnly(boolean on) {
+    unreadOnly = on;
+    allTab.getStyleClass().remove("filter-active");
+    unreadTab.getStyleClass().remove("filter-active");
+    (on ? unreadTab : allTab).getStyleClass().add("filter-active");
+    resortConvs();
+  }
+
+  /** Nút "Kết bạn qua Gmail": hỏi Gmail rồi đưa vào ô tìm kiếm để hiện kết quả kèm nút Kết bạn. */
+  private void showAddFriendDialog() {
+    javafx.scene.control.TextInputDialog d = new javafx.scene.control.TextInputDialog();
+    d.initOwner(window());
+    d.setTitle("Kết bạn");
+    d.setHeaderText("Nhập địa chỉ Gmail của người bạn muốn kết bạn");
+    d.setContentText("Gmail:");
+    d.showAndWait().map(String::trim).filter(s -> !s.isEmpty()).ifPresent(s -> {
+      selectTab(Tab.MESSAGES);
+      userSearch.setText(s);
+    });
+  }
+
+  /** Nút nhỏ trong hàng danh sách; nuốt sự kiện click để không kích hoạt "mở chat" của cả hàng. */
+  private static Button actionBtn(String text, String style, Runnable action) {
+    Button b = new Button(text);
+    b.getStyleClass().addAll("mini", style);
+    b.setOnAction(e -> action.run());
+    b.addEventHandler(MouseEvent.MOUSE_CLICKED, Event::consume);
+    return b;
+  }
+
+  /** Một kết quả tìm kiếm: bấm hàng = nhắn tin; nút bên phải theo quan hệ (Kết bạn / Hủy lời mời / Đồng ý + Từ chối / Bạn bè). */
+  private final class UserHitCell extends ListCell<JsonNode> {
+    @Override
+    protected void updateItem(JsonNode u, boolean empty) {
+      super.updateItem(u, empty);
+      if (empty || u == null) {
+        setGraphic(null);
+        setOnMouseClicked(null);
+        return;
+      }
+      long uid = u.get("userId").asLong();
+      String dn = u.get("displayName").asText();
+      Label name = new Label(dn);
+      name.getStyleClass().add("conv-name");
+      Label sub = new Label("@" + u.get("username").asText());
+      sub.getStyleClass().add("conv-last");
+      Region sp = new Region();
+      HBox.setHgrow(sp, Priority.ALWAYS);
+      HBox row = new HBox(8, Avatars.withPresence(dn, uid, 40, "ONLINE".equals(u.path("status").asText())), new VBox(2, name, sub), sp);
+      row.setAlignment(Pos.CENTER_LEFT);
+      switch (u.path("relation").asText("NONE")) {
+        case "PENDING_SENT" -> row.getChildren().add(actionBtn("Hủy lời mời", "danger", () -> friendCall(PacketType.FRIEND_REQUEST_RESPOND, uid, "REJECT")));
+        case "PENDING_RECEIVED" -> row.getChildren().addAll(
+            actionBtn("Đồng ý", "mini-primary", () -> friendCall(PacketType.FRIEND_REQUEST_RESPOND, uid, "ACCEPT")),
+            actionBtn("Từ chối", "danger", () -> friendCall(PacketType.FRIEND_REQUEST_RESPOND, uid, "REJECT")));
+        case "ACCEPTED" -> {
+          Label l = new Label("Bạn bè");
+          l.getStyleClass().add("conv-time");
+          row.getChildren().add(l);
+        }
+        default -> row.getChildren().add(actionBtn("Kết bạn", "mini-primary", () -> friendCall(PacketType.FRIEND_REQUEST_SEND, uid, null)));
+      }
+      setGraphic(row);
+      setOnMouseClicked(ev -> startChatWith(u));
+    }
+  }
+
+  // ---------------------------------------------------------------- bạn bè (Danh bạ)
+
+  private void friendCall(PacketType type, long target, String action) {
+    Map<String, Object> body = new HashMap<>();
+    body.put("targetUserId", target);
+    if (action != null) body.put("action", action);
+    call(type, body, reply -> applyFriendStatus(reply.payload(), false), null);
+  }
+
+  /** FRIEND_LIST_FETCH: nạp bạn bè + lời mời đang chờ, cập nhật Online/Offline, huy hiệu và tab Danh bạ. */
+  private void refreshFriends() {
+    call(
+        PacketType.FRIEND_LIST_FETCH,
+        Map.of(),
+        reply -> {
+          friends.clear();
+          pendings.clear();
+          reply.payload().path("friends").forEach(f -> {
+            friends.add(f);
+            long uid = f.get("userId").asLong();
+            names.put(uid, f.get("displayName").asText());
+            online.put(uid, "ONLINE".equals(f.path("status").asText()));
+            if (f.hasNonNull("lastSeenAt")) lastSeen.put(uid, f.get("lastSeenAt").asLong());
+          });
+          reply.payload().path("pending").forEach(pendings::add);
+          renderContacts();
+          updateBadges();
+          convList.refresh();
+        },
+        null);
+  }
+
+  /** FRIEND_STATUS_UPDATED (phản hồi của mình hoặc push từ phía kia): đồng bộ nút trong kết quả tìm kiếm rồi nạp lại danh bạ. */
+  private void applyFriendStatus(JsonNode n, boolean pushed) {
+    long uid = n.get("userId").asLong();
+    String rel = n.path("relation").asText("NONE");
+    for (JsonNode it : userResults.getItems()) {
+      if (it.get("userId").asLong() == uid && it instanceof ObjectNode o) o.put("relation", rel);
+    }
+    userResults.refresh();
+    if (pushed && "ACCEPTED".equals(rel)) toast(n.path("displayName").asText("?") + " đã trở thành bạn của bạn");
+    refreshFriends();
+  }
+
+  private void renderContacts() {
+    contactsBox.getChildren().clear();
+    contactsBox.getChildren().add(sectionTitle("Lời mời kết bạn (" + pendings.size() + ")"));
+    if (pendings.isEmpty()) contactsBox.getChildren().add(emptyNote("Không có lời mời nào"));
+    for (JsonNode q : pendings) {
+      long uid = q.get("userId").asLong();
+      String dn = q.get("displayName").asText();
+      boolean incoming = "INCOMING".equals(q.path("direction").asText());
+      Label name = new Label(dn);
+      name.getStyleClass().add("conv-name");
+      Label sub = new Label(incoming ? "Muốn kết bạn với bạn" : "Bạn đã gửi lời mời");
+      sub.getStyleClass().add("conv-last");
+      HBox row = contactRow(Avatars.create(dn, uid, 38), new VBox(2, name, sub));
+      if (incoming) {
+        row.getChildren().addAll(
+            actionBtn("Đồng ý", "mini-primary", () -> friendCall(PacketType.FRIEND_REQUEST_RESPOND, uid, "ACCEPT")),
+            actionBtn("Từ chối", "danger", () -> friendCall(PacketType.FRIEND_REQUEST_RESPOND, uid, "REJECT")));
+      } else {
+        row.getChildren().add(actionBtn("Hủy", "danger", () -> friendCall(PacketType.FRIEND_REQUEST_RESPOND, uid, "REJECT")));
+      }
+      contactsBox.getChildren().add(row);
+    }
+    contactsBox.getChildren().add(sectionTitle("Bạn bè (" + friends.size() + ")"));
+    if (friends.isEmpty()) contactsBox.getChildren().add(emptyNote("Chưa có bạn bè. Nhập Gmail ở ô tìm kiếm để kết bạn."));
+    for (JsonNode f : friends) {
+      long uid = f.get("userId").asLong();
+      String dn = f.get("displayName").asText();
+      Label name = new Label(dn);
+      name.getStyleClass().add("conv-name");
+      Label sub = new Label(presenceText(uid));
+      sub.getStyleClass().add("conv-presence");
+      HBox row = contactRow(Avatars.withPresence(dn, uid, 40, online.getOrDefault(uid, false)), new VBox(2, name, sub));
+      row.getChildren().add(actionBtn("Hủy kết bạn", "danger", () -> confirmRemoveFriend(uid, dn)));
+      row.setOnMouseClicked(ev -> startChatWith(f));
+      contactsBox.getChildren().add(row);
+    }
+  }
+
+  private HBox contactRow(Node avatar, VBox text) {
+    Region sp = new Region();
+    HBox.setHgrow(sp, Priority.ALWAYS);
+    HBox row = new HBox(8, avatar, text, sp);
+    row.setAlignment(Pos.CENTER_LEFT);
+    row.getStyleClass().add("contact-row");
+    return row;
+  }
+
+  private static Label sectionTitle(String text) {
+    Label l = new Label(text);
+    l.getStyleClass().add("section-title");
+    return l;
+  }
+
+  private static Label emptyNote(String text) {
+    Label l = new Label(text);
+    l.getStyleClass().add("conv-last");
+    l.setWrapText(true);
+    l.setPadding(new Insets(2, 6, 6, 6));
+    return l;
+  }
+
+  private void confirmRemoveFriend(long uid, String displayName) {
+    Alert a = new Alert(Alert.AlertType.CONFIRMATION, "Hủy kết bạn với " + displayName + "?", ButtonType.OK, ButtonType.CANCEL);
+    a.initOwner(window());
+    a.setHeaderText(null);
+    a.showAndWait().filter(b -> b == ButtonType.OK).ifPresent(b -> friendCall(PacketType.FRIEND_REMOVE, uid, null));
   }
 
   private Node buildChatPane() {
     title.getStyleClass().add("chat-title");
-    subtitle.getStyleClass().add("subtitle");
+    subtitle.getStyleClass().add("chat-subtitle");
     VBox titles = new VBox(2, title, subtitle);
+    titles.setAlignment(Pos.CENTER_LEFT);
+    headerAvatar.setMinSize(44, 44);
+    headerAvatar.setPrefSize(44, 44);
+    headerAvatar.setMaxSize(44, 44);
     Region sp = new Region();
     HBox.setHgrow(sp, Priority.ALWAYS);
-    historySearch.setPromptText("Tìm tin nhắn...");
-    historySearch.setPrefWidth(190);
-    historySearch.setOnAction(e -> searchHistory());
-    manageBtn.getStyleClass().add("icon-btn");
-    manageBtn.setTooltip(new Tooltip("Thành viên / Rời nhóm"));
+
+    toolBtn(callBtn, Icons.CALL, 20, "Gọi thoại");
+    toolBtn(shareBtn, Icons.SCREEN, 20, "Chia sẻ màn hình");
+    toolBtn(searchBtn, Icons.SEARCH, 20, "Tìm tin nhắn");
+    toolBtn(manageBtn, Icons.INFO, 20, "Thông tin / Thành viên nhóm");
+    callBtn.getStyleClass().add("round-btn");
+    shareBtn.getStyleClass().add("round-btn");
+    searchBtn.getStyleClass().add("round-btn");
+    manageBtn.getStyleClass().add("round-btn");
     manageBtn.setOnAction(e -> manageGroup());
-    manageBtn.managedProperty().bind(manageBtn.visibleProperty());
-    HBox header = new HBox(10, titles, sp, historySearch, manageBtn);
+    callBtn.setOnAction(e -> {
+      if (current != null && !current.isGroup()) calls.startCall(peerId(current), convTitle(current), current.id == 0 ? null : current.id);
+    });
+    shareBtn.setOnAction(e -> {
+      if (current == null) return;
+      if (current.id == 0) toast("Hãy gửi một tin nhắn trước khi chia sẻ màn hình");
+      else shares.toggle(current.id);
+    });
+    HBox header = new HBox(12, headerAvatar, titles, sp, callBtn, shareBtn, searchBtn, manageBtn);
     header.setAlignment(Pos.CENTER_LEFT);
     header.getStyleClass().add("chat-header");
+    header.setMinHeight(68);
+    header.setPrefHeight(68);
+    header.setMaxHeight(68);
+
+    // thanh tìm tin nhắn: chỉ xổ ra khi bấm biểu tượng kính lúp
+    historySearch.setPromptText("Tìm tin nhắn trong hội thoại...");
+    historySearch.getStyleClass().add("search-field");
+    historySearch.setOnAction(e -> searchHistory());
+    HBox.setHgrow(historySearch, Priority.ALWAYS);
+    Button closeSearch = toolBtn(new Button(), Icons.CLOSE, 16, "Đóng tìm kiếm");
+    closeSearch.setOnAction(e -> toggleSearchRow(false));
+    HBox pill = new HBox(6, Icons.of(Icons.SEARCH, 16, "#7589A3"), historySearch);
+    pill.setAlignment(Pos.CENTER_LEFT);
+    pill.getStyleClass().add("search-pill");
+    HBox.setHgrow(pill, Priority.ALWAYS);
+    searchRow.getChildren().setAll(pill, closeSearch);
+    searchRow.setAlignment(Pos.CENTER_LEFT);
+    searchRow.getStyleClass().add("search-row");
+    searchRow.setVisible(false);
+    searchRow.managedProperty().bind(searchRow.visibleProperty());
+    searchBtn.setOnAction(e -> toggleSearchRow(!searchRow.isVisible()));
+
+    // banner duy nhất cho chia sẻ màn hình
+    shareLabel.getStyleClass().add("share-label");
+    shareAction.getStyleClass().add("mini");
+    previewBtn.getStyleClass().addAll("mini", "mini-ghost");
+    previewBtn.setOnAction(e -> shares.showPreview());
+    previewBtn.managedProperty().bind(previewBtn.visibleProperty());
+    previewBtn.setVisible(false);
+    Region shareSp = new Region();
+    HBox.setHgrow(shareSp, Priority.ALWAYS);
+    shareBar.getChildren().setAll(Icons.of(Icons.SCREEN, 16, "#0B4FB3"), shareLabel, shareSp, previewBtn, shareAction);
+    shareBar.setAlignment(Pos.CENTER_LEFT);
+    shareBar.getStyleClass().add("share-bar");
+    shareBar.setVisible(false);
+    shareBar.managedProperty().bind(shareBar.visibleProperty());
 
     searchResults.setPrefHeight(160);
     searchResults.setVisible(false);
@@ -370,37 +723,56 @@ public final class ChatMainController {
     latestBtn.managedProperty().bind(latestBtn.visibleProperty());
     latestBtn.setOnAction(e -> loadPage(null, true));
 
-    msgBox.setPadding(new Insets(10, 14, 10, 14));
+    msgBox.setPadding(new Insets(12, 16, 12, 16));
     scroll.setFitToWidth(true);
     scroll.getStyleClass().add("msg-area");
     scroll.vvalueProperty().addListener((o, a, v) -> {
       if (v.doubleValue() <= 0.01 && System.nanoTime() > ignoreScrollUntilNanos) loadOlder(); // cuộn lên đầu → tải thêm tin cũ (Cursor Pagination)
     });
 
-    input.setPromptText("Nhập tin nhắn...");
-    HBox.setHgrow(input, Priority.ALWAYS);
-    input.setOnAction(e -> sendMessage());
-    sendBtn.getStyleClass().add("primary-small");
-    sendBtn.setOnAction(e -> sendMessage());
-    emojiBtn.getStyleClass().add("icon-btn");
-    emojiBtn.setOnAction(e -> toggleEmojiPicker());
-    for (Button b : new Button[] {fileBtn, imageBtn, videoBtn, soundBtn, micBtn}) b.getStyleClass().add("icon-btn");
-    fileBtn.setTooltip(new Tooltip("Gửi tệp (tối đa 50 MB)"));
-    imageBtn.setTooltip(new Tooltip("Gửi ảnh (hoặc dán Ctrl+V)"));
-    videoBtn.setTooltip(new Tooltip("Gửi video .mp4 (tối đa 100 MB)"));
-    soundBtn.setTooltip(new Tooltip("Gửi âm thanh .wav / .mp3"));
-    micBtn.setTooltip(new Tooltip("Ghi âm tin nhắn thoại"));
+    // khung nhập 2 tầng: thanh công cụ (40px) + vùng soạn thảo (54px)
+    toolBtn(imageBtn, Icons.IMAGE, 20, "Gửi ảnh (hoặc dán Ctrl+V)");
+    toolBtn(fileBtn, Icons.ATTACH, 20, "Đính kèm file (tối đa 50 MB)");
+    toolBtn(videoBtn, Icons.VIDEO, 20, "Gửi video .mp4 (tối đa 100 MB)");
+    toolBtn(soundBtn, Icons.AUDIO, 20, "Gửi âm thanh .wav / .mp3");
+    toolBtn(micBtn, Icons.MIC, 20, "Ghi âm micro");
+    toolBtn(emojiBtn, Icons.EMOJI, 22, "Biểu tượng cảm xúc");
+    toolBtn(likeBtn, Icons.LIKE, 24, "Gửi nhanh 👍");
+    toolBtn(sendBtn, Icons.SEND, 22, "Gửi (Enter)");
+    likeBtn.setGraphic(Icons.of(Icons.LIKE, 24, "#0068FF"));
+    sendBtn.setGraphic(Icons.of(Icons.SEND, 22, "#0068FF"));
+    emojiBtn.getStyleClass().add("composer-btn");
+    likeBtn.getStyleClass().add("composer-btn");
+    sendBtn.getStyleClass().add("composer-btn");
     fileBtn.setOnAction(e -> pick("Chọn tệp", "FILE", null));
     imageBtn.setOnAction(e -> pick("Chọn ảnh", "IMAGE", new FileChooser.ExtensionFilter("Ảnh", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp")));
     videoBtn.setOnAction(e -> pick("Chọn video", "VIDEO", new FileChooser.ExtensionFilter("Video MP4", "*.mp4")));
     soundBtn.setOnAction(e -> pick("Chọn âm thanh", "SOUND", new FileChooser.ExtensionFilter("Âm thanh", "*.wav", "*.mp3")));
     micBtn.setOnAction(e -> startRecording());
+    emojiBtn.setOnAction(e -> toggleEmojiPicker());
+    sendBtn.setOnAction(e -> sendMessage());
+    likeBtn.setOnAction(e -> quickLike());
+    input.setPromptText("Nhập tin nhắn...");
+    input.getStyleClass().add("composer-input");
+    HBox.setHgrow(input, Priority.ALWAYS);
+    input.setOnAction(e -> sendMessage());
     input.addEventFilter(KeyEvent.KEY_PRESSED, this::onPasteKey);
-    HBox bar = new HBox(6, fileBtn, imageBtn, videoBtn, soundBtn, micBtn, emojiBtn, input, sendBtn);
-    bar.setAlignment(Pos.CENTER);
-    bar.getStyleClass().add("input-bar");
-    bar.managedProperty().bind(bar.visibleProperty());
-    inputBar = bar;
+    sendBtn.visibleProperty().bind(input.textProperty().isNotEmpty()); // có chữ → máy bay giấy; rỗng → 👍 gửi nhanh
+    likeBtn.visibleProperty().bind(sendBtn.visibleProperty().not());
+    HBox tools = new HBox(2, imageBtn, fileBtn, videoBtn, soundBtn, micBtn);
+    tools.setAlignment(Pos.CENTER_LEFT);
+    tools.getStyleClass().add("composer-tools");
+    tools.setMinHeight(40);
+    tools.setPrefHeight(40);
+    HBox typeRow = new HBox(6, input, emojiBtn, likeBtn, sendBtn);
+    typeRow.setAlignment(Pos.CENTER);
+    typeRow.getStyleClass().add("composer-row");
+    typeRow.setMinHeight(54);
+    typeRow.setPrefHeight(54);
+    VBox composer = new VBox(tools, typeRow);
+    composer.getStyleClass().add("composer");
+    composer.managedProperty().bind(composer.visibleProperty());
+    inputBar = composer;
     buildRecBar();
 
     typingLabel.getStyleClass().add("typing-label");
@@ -408,29 +780,35 @@ public final class ChatMainController {
     typingLabel.visibleProperty().bind(typingLabel.textProperty().isNotEmpty());
     input.textProperty().addListener((o, a, t) -> onTyping(t));
 
-    VBox top = new VBox(header, notice, searchResults, latestBtn);
+    VBox top = new VBox(header, searchRow, shareBar, notice, searchResults, latestBtn);
     BorderPane pane = new BorderPane();
     pane.setTop(top);
     pane.setCenter(scroll);
-    pane.setBottom(new VBox(typingLabel, bar, recBar));
+    pane.setBottom(new VBox(typingLabel, composer, recBar));
     pane.getStyleClass().add("chat-pane");
     return pane;
   }
 
-  /** Chuyển sang chế độ "Mạng LAN (UDP)"; các socket UDP chỉ mở khi vào lần đầu và đóng ở {@link #dispose()}. */
-  private void openLan() {
-    if (lan == null) lan = new LanUdpPane(me.username(), this::closeLan);
-    rootPane.setLeft(null);
-    rootPane.setCenter(lan.view());
+  private void toggleSearchRow(boolean show) {
+    searchRow.setVisible(show);
+    if (show) historySearch.requestFocus();
+    else {
+      historySearch.clear();
+      searchResults.setVisible(false);
+    }
   }
 
-  private void closeLan() {
-    rootPane.setLeft(sidebarNode);
-    rootPane.setCenter(chatPaneNode);
+  /** Nút 👍 (hiện khi ô nhập rỗng): gửi ngay tin "👍". */
+  private void quickLike() {
+    if (current == null) return;
+    input.setText(THUMB_UP);
+    sendMessage();
   }
 
   /** Gọi khi rời màn hình chat (đăng xuất, bị đá, thoát app): đóng mọi socket UDP LAN, dừng ghi âm. Idempotent. */
   public void dispose() {
+    calls.shutdown();
+    shares.shutdown();
     if (lan != null) lan.close();
     if (recording) {
       recording = false;
@@ -441,10 +819,23 @@ public final class ChatMainController {
   private void setChatEnabled(boolean on) {
     input.setDisable(!on);
     sendBtn.setDisable(!on);
+    likeBtn.setDisable(!on);
     emojiBtn.setDisable(!on);
     for (Button b : new Button[] {fileBtn, imageBtn, videoBtn, soundBtn, micBtn}) b.setDisable(!on);
     historySearch.setDisable(!on);
+    searchBtn.setDisable(!on);
+    callBtn.setDisable(!on);
+    shareBtn.setDisable(!on);
     manageBtn.setVisible(on && current != null && current.isGroup());
+    callBtn.setVisible(on && current != null && !current.isGroup()); // Gọi thoại chỉ có ở hội thoại 1-1
+    shareBtn.setVisible(on);
+    searchBtn.setVisible(on);
+    if (!on) {
+      headerAvatar.getChildren().clear();
+      input.setPromptText("Nhập tin nhắn...");
+      toggleSearchRow(false);
+    }
+    refreshShareBar();
   }
 
   // ---------------------------------------------------------- network helper
@@ -466,6 +857,29 @@ public final class ChatMainController {
         });
   }
 
+  /** Banner DUY NHẤT của hội thoại đang mở: "<Tên> đang chia sẻ màn hình" [Xem] hoặc "Bạn đang chia sẻ màn hình" [Hiện xem trước] [Dừng chia sẻ]. */
+  private void refreshShareBar() {
+    ScreenShareController.Sharer s = current == null || current.id == 0 ? null : shares.sharerOf(current.id);
+    shareBar.setVisible(s != null);
+    if (s == null) {
+      previewBtn.setVisible(false);
+      shareBtn.setTooltip(new Tooltip("Chia sẻ màn hình"));
+      return;
+    }
+    long conv = current.id;
+    boolean mine = shares.isSharing(conv);
+    shareLabel.setText(mine ? "Bạn đang chia sẻ màn hình" : names.getOrDefault(s.userId(), s.name()) + " đang chia sẻ màn hình");
+    shareAction.setText(mine ? "Dừng chia sẻ" : "Xem");
+    shareAction.getStyleClass().removeAll("mini-primary", "danger");
+    shareAction.getStyleClass().add(mine ? "danger" : "mini-primary");
+    previewBtn.setVisible(mine);
+    shareAction.setOnAction(e -> {
+      if (mine) shares.toggle(conv);
+      else shares.watch(conv);
+    });
+    shareBtn.setTooltip(new Tooltip(mine ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"));
+  }
+
   private void toast(String text) {
     notice.setText(text);
     noticeTimer.playFromStart();
@@ -474,48 +888,49 @@ public final class ChatMainController {
   // ----------------------------------------------------- conversation list
 
   private void refreshConvs() {
-    call(
-        PacketType.CONV_LIST_FETCH,
-        Map.of(),
-        reply -> {
-          long currentId = current == null ? 0 : current.id;
-          convs.clear();
-          for (JsonNode n : reply.payload().path("conversations")) {
-            Conv c = new Conv();
-            c.id = n.get("conversationId").asLong();
-            c.type = n.get("type").asText();
-            c.name = n.path("name").asText(null);
-            c.unread = n.path("unreadCount").asLong();
-            c.updatedAt = n.path("updatedAt").asLong();
-            JsonNode last = n.path("lastMessage");
-            c.last = last.isObject() ? Msg.from(last) : null;
-            for (JsonNode m : n.path("members")) {
-              GroupModal.MemberInfo mi = new GroupModal.MemberInfo(m.get("userId").asLong(), m.get("username").asText(), m.get("displayName").asText(), m.path("role").asText("MEMBER"));
-              c.members.add(mi);
-              names.put(mi.userId(), mi.displayName());
-              if (m.has("status")) online.put(mi.userId(), "ONLINE".equals(m.get("status").asText()));
-              if (m.hasNonNull("lastSeenAt")) lastSeen.put(mi.userId(), m.get("lastSeenAt").asLong());
-            }
-            if (c.id == currentId) c.unread = 0; // đang mở: coi như đã đọc
-            convs.put(c.id, c);
-          }
-          if (current != null && current.id != 0) {
-            Conv fresh = convs.get(currentId);
-            if (fresh == null) closeChat("Bạn không còn trong hội thoại này");
-            else {
-              current = fresh;
-              updateHeader();
-            }
-          }
-          resortConvs();
-        },
-        null);
+    call(PacketType.CONV_LIST_FETCH, Map.of(), reply -> applyConvList(reply.payload()), null);
+  }
+
+  /** Nạp CONV_LIST_RESULT.payload vào danh sách hội thoại (cũng được test giao diện dùng để nạp dữ liệu mẫu). */
+  void applyConvList(JsonNode payload) {
+  long currentId = current == null ? 0 : current.id;
+  convs.clear();
+  for (JsonNode n : payload.path("conversations")) {
+    Conv c = new Conv();
+    c.id = n.get("conversationId").asLong();
+    c.type = n.get("type").asText();
+    c.name = n.path("name").asText(null);
+    c.unread = n.path("unreadCount").asLong();
+    c.updatedAt = n.path("updatedAt").asLong();
+    JsonNode last = n.path("lastMessage");
+    c.last = last.isObject() ? Msg.from(last) : null;
+    for (JsonNode m : n.path("members")) {
+      GroupModal.MemberInfo mi = new GroupModal.MemberInfo(m.get("userId").asLong(), m.get("username").asText(), m.get("displayName").asText(), m.path("role").asText("MEMBER"));
+      c.members.add(mi);
+      names.put(mi.userId(), mi.displayName());
+      if (m.has("status")) online.put(mi.userId(), "ONLINE".equals(m.get("status").asText()));
+      if (m.hasNonNull("lastSeenAt")) lastSeen.put(mi.userId(), m.get("lastSeenAt").asLong());
+    }
+    if (c.id == currentId) c.unread = 0; // đang mở: coi như đã đọc
+    convs.put(c.id, c);
+  }
+  if (current != null && current.id != 0) {
+    Conv fresh = convs.get(currentId);
+    if (fresh == null) closeChat("Bạn không còn trong hội thoại này");
+    else {
+      current = fresh;
+      updateHeader();
+    }
+  }
+  resortConvs();
   }
 
   private void resortConvs() {
     List<Conv> sorted = new ArrayList<>(convs.values());
     sorted.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+    if (unreadOnly) sorted.removeIf(x -> x.unread <= 0);
     convItems.setAll(sorted);
+    updateBadges();
   }
 
   private String convTitle(Conv c) {
@@ -536,8 +951,10 @@ public final class ChatMainController {
     @Override
     protected void updateItem(Conv c, boolean empty) {
       super.updateItem(c, empty);
+      getStyleClass().remove("conv-selected"); // ô tái chế khi rỗng không được giữ nền "đang chọn" (nguồn gốc các thanh xanh nhạt thừa ở đáy cột)
       if (empty || c == null) {
         setGraphic(null);
+        setOnMouseClicked(null);
         return;
       }
       Label name = new Label(convTitle(c));
@@ -545,32 +962,31 @@ public final class ChatMainController {
       String preview = c.last == null ? "" : (c.last.senderId == me.userId() ? "Bạn: " : (c.isGroup() ? names.getOrDefault(c.last.senderId, c.last.senderName) + ": " : "")) + previewOf(c.last);
       Label last = new Label(preview);
       last.getStyleClass().add("conv-last");
-      last.setMaxWidth(190);
+      last.setTextOverrun(javafx.scene.control.OverrunStyle.ELLIPSIS);
       Label time = new Label(c.last == null ? "" : TimeUtil.relative(c.last.timeMs, serverNow(), zone));
       time.getStyleClass().add("conv-time");
-      VBox mid = new VBox(2, name, last);
-      Region sp = new Region();
-      HBox.setHgrow(sp, Priority.ALWAYS);
-      VBox right = new VBox(4, time);
-      right.setAlignment(Pos.TOP_RIGHT);
+      VBox mid = new VBox(4, name, last);
+      mid.setAlignment(Pos.CENTER_LEFT);
+      mid.setMinWidth(0);
+      HBox.setHgrow(mid, Priority.ALWAYS);
+      VBox right = new VBox(6, time);
+      right.setAlignment(Pos.CENTER_RIGHT);
+      right.setMinWidth(Region.USE_PREF_SIZE); // giờ + badge không bị cắt, phần tin cuối mới là phần co lại
       if (c.unread > 0) {
         Label badge = new Label(c.unread > 99 ? "99+" : String.valueOf(c.unread));
         badge.getStyleClass().add("unread-badge");
+        badge.setMinWidth(Region.USE_PREF_SIZE);
         right.getChildren().add(badge);
       }
       Node avatar =
           c.isGroup()
               ? Avatars.create(convTitle(c), convColorKey(c), 44)
               : Avatars.withPresence(convTitle(c), convColorKey(c), 44, online.getOrDefault(peerId(c), false));
-      if (!c.isGroup()) {
-        Label pres = new Label(presenceText(peerId(c)));
-        pres.getStyleClass().add("conv-presence");
-        mid.getChildren().add(pres);
-      }
-      HBox row = new HBox(10, avatar, mid, sp, right);
+      HBox row = new HBox(12, avatar, mid, right);
       row.setAlignment(Pos.CENTER_LEFT);
+      row.maxWidthProperty().bind(widthProperty().subtract(22)); // không rộng hơn ô → không sinh thanh cuộn ngang
+      row.prefWidthProperty().bind(widthProperty().subtract(22));
       setGraphic(row);
-      getStyleClass().remove("conv-selected");
       if (current != null && current.id == c.id && c.id != 0) getStyleClass().add("conv-selected");
       setOnMouseClicked(ev -> openConv(c));
     }
@@ -578,23 +994,25 @@ public final class ChatMainController {
 
   // ------------------------------------------------------------ user search
 
+  /** USER_SEARCH_REQUEST: Gmail (khớp chính xác), username hoặc tên hiển thị; kết quả kèm quan hệ bạn bè. */
   private void searchUsers() {
     String kw = userSearch.getText().trim();
     if (kw.isEmpty()) {
-      userResults.setVisible(false);
-      convList.setVisible(true);
+      searching = false;
+      showList();
       return;
     }
     call(
-        PacketType.USER_SEARCH,
+        PacketType.USER_SEARCH_REQUEST,
         Map.of("keyword", kw),
         reply -> {
           if (userSearch.getText().trim().isEmpty()) return;
           List<JsonNode> users = new ArrayList<>();
           reply.payload().path("users").forEach(users::add);
           userResults.getItems().setAll(users);
-          userResults.setVisible(true);
-          convList.setVisible(false);
+          searching = true;
+          showList();
+          if (users.isEmpty()) toast("Không tìm thấy người dùng nào");
         },
         null);
   }
@@ -603,6 +1021,8 @@ public final class ChatMainController {
     long uid = u.get("userId").asLong();
     names.put(uid, u.get("displayName").asText());
     userSearch.clear();
+    searching = false;
+    selectTab(Tab.MESSAGES);
     for (Conv c : convs.values()) {
       if (!c.isGroup() && c.members.stream().anyMatch(m -> m.userId() == uid)) {
         openConv(c);
@@ -630,11 +1050,12 @@ public final class ChatMainController {
     viewingLatest = true;
     searchResults.setVisible(false);
     latestBtn.setVisible(false);
-    historySearch.clear();
+    toggleSearchRow(false);
     updateHeader();
     setChatEnabled(true);
     renderMessages(true, false);
     convList.refresh();
+    updateBadges();
     refreshTypingLabel();
     if (c.id != 0) loadPage(null, true);
     input.requestFocus();
@@ -652,9 +1073,18 @@ public final class ChatMainController {
 
   private void updateHeader() {
     if (current == null) return;
-    title.setText(convTitle(current));
-    subtitle.setText(current.isGroup() ? current.members.size() + " thành viên" : presenceText(peerId(current)));
+    String t = convTitle(current);
+    title.setText(t);
+    long peer = current.isGroup() ? 0 : peerId(current);
+    boolean on = !current.isGroup() && online.getOrDefault(peer, false);
+    headerAvatar.getChildren().setAll(current.isGroup() ? Avatars.create(t, convColorKey(current), 44) : Avatars.withPresence(t, convColorKey(current), 44, on));
+    subtitle.setText(current.isGroup() ? current.members.size() + " thành viên" : presenceText(peer));
+    subtitle.getStyleClass().remove("subtitle-online");
+    if (on) subtitle.getStyleClass().add("subtitle-online");
+    input.setPromptText("Nhập tin nhắn tới " + t + "...");
     manageBtn.setVisible(current.isGroup());
+    callBtn.setVisible(!current.isGroup());
+    refreshShareBar();
   }
 
   /** Tải 1 trang. before = null → trang mới nhất (replace) ; ngược lại tải trang cũ hơn. */
@@ -671,26 +1101,36 @@ public final class ChatMainController {
         reply -> {
           isLoadingHistory.set(false);
           if (current != conv) return;
-          JsonNode p = reply.payload();
-          List<Msg> page = new ArrayList<>();
-          p.path("messages").forEach(n -> page.add(Msg.from(n)));
-          double oldHeight = msgBox.getHeight();
-          double oldV = scroll.getVvalue();
-          if (replace) msgs.clear();
-          for (Msg m : page) insertMsg(m);
-          hasMore = p.path("hasMore").asBoolean();
-          nextCursor = p.path("nextCursorId").isNull() ? null : p.path("nextCursorId").asLong();
-          if (replace) {
-            viewingLatest = before == null;
-            latestBtn.setVisible(!viewingLatest);
-            renderMessages(true, false);
-            markReadIfVisible();
-          } else {
-            renderMessages(false, true);
-            restoreScroll(oldHeight, oldV);
-          }
+          applyHistoryPage(reply.payload(), before, replace);
         },
         () -> isLoadingHistory.set(false));
+  }
+
+  /** Áp một trang HISTORY_RESULT vào danh sách tin của hội thoại đang mở. */
+  void applyHistoryPage(JsonNode p, Long before, boolean replace) {
+    List<Msg> page = new ArrayList<>();
+    p.path("messages").forEach(n -> page.add(Msg.from(n)));
+    double oldHeight = msgBox.getHeight();
+    double oldV = scroll.getVvalue();
+    if (replace) msgs.clear();
+    for (Msg m : page) insertMsg(m);
+    hasMore = p.path("hasMore").asBoolean();
+    nextCursor = p.path("nextCursorId").isNull() ? null : p.path("nextCursorId").asLong();
+    if (replace) {
+      viewingLatest = before == null;
+      latestBtn.setVisible(!viewingLatest);
+      renderMessages(true, false);
+      markReadIfVisible();
+    } else {
+      renderMessages(false, true);
+      restoreScroll(oldHeight, oldV);
+    }
+  }
+
+  /** Dùng cho test giao diện: mở hội thoại đã nạp bằng {@link #applyConvList} và hiển thị lịch sử mẫu, không cần Server. */
+  void openForPreview(long conversationId, JsonNode history) {
+    openConv(convs.get(conversationId));
+    applyHistoryPage(history, null, true);
   }
 
   private void loadOlder() {
@@ -930,7 +1370,7 @@ public final class ChatMainController {
   }
 
   private static String previewOf(Msg m) {
-    if (m.item == null) return m.content;
+    if (m.item == null) return THUMB_UP.equals(m.content.strip()) ? "[Thích]" : m.content;
     return switch (m.type) {
       case "IMAGE" -> "[Hình ảnh]";
       case "VIDEO" -> "[Video]";
@@ -1086,15 +1526,23 @@ public final class ChatMainController {
         lastSeen.put(uid, n.path("lastSeenAt").asLong());
         convList.refresh();
         updateHeader();
+        if (tab == Tab.CONTACTS) renderContacts();
       }
       case TYPING_INDICATOR -> onTypingIndicator(n);
       case MSG_REACTION_UPDATED -> applyReaction(n);
       case GROUP_CREATED -> refreshConvs();
+      case FRIEND_REQUEST_INCOMING -> {
+        toast(n.path("displayName").asText("?") + " đã gửi lời mời kết bạn");
+        refreshFriends();
+      }
+      case FRIEND_STATUS_UPDATED -> applyFriendStatus(n, true);
       case GROUP_MEMBER_UPDATED -> {
         if (n.path("targetUserId").asLong() == me.userId() && n.path("action").asText().equals("REMOVE")) toast("Bạn đã bị xóa khỏi một nhóm");
         refreshConvs();
       }
       case USER_PROFILE_UPDATED -> applyProfile(n);
+      case CALL_INCOMING, CALL_ACCEPT, CALL_REJECT, CALL_END, CALL_BUSY -> calls.onPush(p);
+      case SCREEN_SHARE_STATE -> shares.onState(n);
       default -> { }
     }
   }
@@ -1143,7 +1591,7 @@ public final class ChatMainController {
     names.put(uid, name);
     if (uid == me.userId()) {
       myName = name;
-      meName.setText(name);
+      avatarBtn.setGraphic(Avatars.create(name, me.userId(), 40));
     }
     for (Conv c : convs.values()) {
       for (int i = 0; i < c.members.size(); i++) {
@@ -1156,16 +1604,23 @@ public final class ChatMainController {
     renderMessages(false, false);
   }
 
-  private void editProfile(Node anchor) {
-    TextInputDialog d = new TextInputDialog(myName);
-    d.initOwner(anchor.getScene().getWindow());
+  /** Bấm avatar: xem/sửa tên hiển thị, xem Gmail đã đăng ký. */
+  private void showProfileDialog() {
+    Dialog<ButtonType> d = new Dialog<>();
+    d.initOwner(window());
     d.setTitle("Hồ sơ");
-    d.setHeaderText("Đổi tên hiển thị (1-100 ký tự)");
-    d.setContentText("Tên:");
-    d.showAndWait().ifPresent(v -> {
-      String name = v.trim();
-      if (name.isEmpty() || name.equals(myName)) return;
-      call(PacketType.PROFILE_UPDATE, Map.of("displayName", name), reply -> applyProfile(reply.payload()), null);
+    TextField name = new TextField(myName);
+    Label email = new Label(me.email() == null || me.email().isBlank() ? "(không có)" : me.email());
+    email.setStyle("-fx-font-weight: bold;");
+    VBox box = new VBox(6, Avatars.create(myName, me.userId(), 64), new Label("Tên hiển thị (1-100 ký tự)"), name, new Label("Gmail đã đăng ký"), email, new Label("Tên đăng nhập: @" + me.username()));
+    box.setPadding(new Insets(8));
+    box.setPrefWidth(320);
+    d.getDialogPane().setContent(box);
+    d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
+    d.showAndWait().filter(b -> b == ButtonType.OK).ifPresent(b -> {
+      String v = name.getText().trim();
+      if (v.isEmpty() || v.equals(myName)) return;
+      call(PacketType.PROFILE_UPDATE, Map.of("displayName", v), reply -> applyProfile(reply.payload()), null);
     });
   }
 
@@ -1194,6 +1649,8 @@ public final class ChatMainController {
     ignoreScrollUntilNanos = System.nanoTime() + 500_000_000L;
     msgBox.getChildren().clear();
     long now = serverNow();
+    Msg lastMine = null; // nhãn trạng thái (Đã gửi / Đã nhận / Đã xem) chỉ hiện ở tin cuối cùng của mình
+    for (Msg x : msgs) if (x.senderId == me.userId() && !"SYSTEM".equals(x.type)) lastMine = x;
     Msg prev = null;
     for (Msg m : msgs) {
       String day = TimeUtil.dateDivider(m.timeMs, now, zone);
@@ -1203,17 +1660,43 @@ public final class ChatMainController {
         d.getStyleClass().add("date-divider");
         HBox box = new HBox(d);
         box.setAlignment(Pos.CENTER);
-        box.setPadding(new Insets(8, 0, 4, 0));
+        box.setPadding(new Insets(10, 0, 6, 0));
         msgBox.getChildren().add(box);
       }
       boolean groupedWithPrev = !newDay && prev != null && prev.senderId == m.senderId && m.timeMs - prev.timeMs <= GROUP_WINDOW_MS && !"SYSTEM".equals(prev.type);
-      msgBox.getChildren().add(buildRow(m, !groupedWithPrev));
+      msgBox.getChildren().add(buildRow(m, !groupedWithPrev, m == lastMine));
       prev = m;
     }
     if (toBottom) Platform.runLater(() -> scroll.setVvalue(1.0));
   }
 
-  private Node buildRow(Msg m, boolean header) {
+  /** Menu 6 Reaction bằng icon vector màu (không dùng emoji Unicode đen trắng của JavaFX). */
+  private ContextMenu reactionMenu(Msg m) {
+    ContextMenu menu = new ContextMenu();
+    menu.getStyleClass().add("reaction-menu");
+    for (String e : REACTIONS) {
+      MenuItem item = new MenuItem();
+      item.setGraphic(EmojiIcons.reaction(e, 26));
+      item.setOnAction(ev -> toggleReaction(m, e));
+      menu.getItems().add(item);
+    }
+    return menu;
+  }
+
+  private Node reactionBadge(Msg m, String emoji, int count) {
+    Node icon = EmojiIcons.reaction(emoji, 14);
+    Label n = new Label(String.valueOf(count));
+    n.getStyleClass().add("reaction-count");
+    HBox b = new HBox(3, icon != null ? icon : new Label(emoji), n);
+    b.setAlignment(Pos.CENTER);
+    b.getStyleClass().add("reaction-badge");
+    String key = EmojiIcons.key(emoji);
+    if (m.mine.stream().anyMatch(x -> java.util.Objects.equals(EmojiIcons.key(x), key) && key != null) || m.mine.contains(emoji)) b.getStyleClass().add("reaction-mine");
+    b.setOnMouseClicked(ev -> toggleReaction(m, emoji));
+    return b;
+  }
+
+  private Node buildRow(Msg m, boolean header, boolean showState) {
     if ("SYSTEM".equals(m.type)) {
       Label l = new Label(m.content);
       l.getStyleClass().add("system-msg");
@@ -1227,72 +1710,85 @@ public final class ChatMainController {
     String sender = names.getOrDefault(m.senderId, m.senderName);
 
     Node content;
-    boolean big = false;
+    boolean bare = false;
     if (m.up != null) {
       content = media.uploading(m.item, m.up, () -> m.up.cancel.set(true));
     } else if (m.item != null && m.item.id() != null) {
       content = media.build(m.item);
+    } else if (THUMB_UP.equals(m.content.strip())) {
+      content = EmojiIcons.reaction(THUMB_UP, 44); // 👍 vẽ vector màu, không để JavaFX vẽ đen trắng
+      bare = true;
     } else {
       Label text = new Label(m.content);
       text.setWrapText(true);
-      text.setMaxWidth(420);
-      big = EmojiText.isEmojiOnly(m.content);
-      text.getStyleClass().add(big ? "emoji-big" : "bubble-text");
+      text.maxWidthProperty().bind(scroll.widthProperty().multiply(0.65).subtract(32));
+      bare = EmojiText.isEmojiOnly(m.content);
+      text.getStyleClass().add(bare ? "emoji-big" : "bubble-text");
       content = text;
     }
-    Label time = new Label(TimeUtil.formatClock(m.timeMs, zone) + (mineMsg ? "  ·  " + stateLabel(m.state) : ""));
+    Label time = new Label(TimeUtil.formatClock(m.timeMs, zone));
     time.getStyleClass().add("bubble-time");
     Tooltip tip = new Tooltip(TimeUtil.formatFull(m.timeMs, zone));
     Tooltip.install(time, tip);
     Tooltip.install(content, tip);
+    HBox timeRow = new HBox(time);
+    timeRow.setAlignment(Pos.CENTER_RIGHT);
 
-    VBox bubble = new VBox(2);
+    VBox bubble = new VBox(3);
     bubble.getStyleClass().addAll("bubble", mineMsg ? "bubble-mine" : "bubble-other");
-    if (big) bubble.getStyleClass().add("bubble-bare");
+    if (bare) bubble.getStyleClass().add("bubble-bare");
     if (m.item != null) bubble.getStyleClass().add("bubble-media");
+    bubble.maxWidthProperty().bind(scroll.widthProperty().multiply(0.65));
     if (!mineMsg && group && header) {
       Label n = new Label(sender);
       n.getStyleClass().add("bubble-sender");
       bubble.getChildren().add(n);
     }
-    bubble.getChildren().addAll(content, time);
+    bubble.getChildren().addAll(content, timeRow);
 
-    VBox col = new VBox(2, bubble);
+    VBox col = new VBox(3, bubble);
     col.setAlignment(mineMsg ? Pos.TOP_RIGHT : Pos.TOP_LEFT);
     if (!m.reactions.isEmpty()) {
       HBox badges = new HBox(4);
-      m.reactions.forEach(
-          (emoji, count) -> {
-            Label b = new Label(emoji + " " + count);
-            b.getStyleClass().add("reaction-badge");
-            if (m.mine.contains(emoji)) b.getStyleClass().add("reaction-mine");
-            b.setOnMouseClicked(ev -> toggleReaction(m, emoji));
-            badges.getChildren().add(b);
-          });
+      m.reactions.forEach((emoji, count) -> badges.getChildren().add(reactionBadge(m, emoji, count)));
       col.getChildren().add(badges);
     }
-
-    ContextMenu menu = new ContextMenu();
-    for (String e : REACTIONS) {
-      MenuItem item = new MenuItem(e);
-      item.setOnAction(ev -> toggleReaction(m, e));
-      menu.getItems().add(item);
+    if (mineMsg && showState) {
+      Label pill = new Label(stateLabel(m.state));
+      pill.getStyleClass().add("state-pill");
+      col.getChildren().add(pill);
     }
-    bubble.setOnContextMenuRequested(ev -> menu.show(bubble, ev.getScreenX(), ev.getScreenY()));
 
-    HBox row = new HBox(8);
+    ContextMenu menu = reactionMenu(m);
+    bubble.setOnContextMenuRequested(ev -> menu.show(bubble, ev.getScreenX(), ev.getScreenY()));
+    Button react = new Button();
+    react.setGraphic(Icons.of(Icons.EMOJI, 16));
+    react.getStyleClass().add("react-btn");
+    react.setTooltip(new Tooltip("Thả cảm xúc"));
+    react.setFocusTraversable(false);
+    react.setOpacity(0);
+    react.setOnAction(e -> menu.show(react, Side.TOP, 0, 0));
+    VBox reactBox = new VBox(react);
+    reactBox.setAlignment(Pos.CENTER);
+
+    HBox row = new HBox(6);
     row.setPadding(new Insets(header ? 6 : 0, 0, 0, 0));
     if (mineMsg) {
       Region sp = new Region();
       HBox.setHgrow(sp, Priority.ALWAYS);
-      row.getChildren().addAll(sp, col);
+      row.getChildren().addAll(sp, reactBox, col);
     } else {
-      Node avatar = header ? Avatars.create(sender, m.senderId, 34) : new StackPane();
-      if (!header) ((StackPane) avatar).setPrefWidth(34);
+      Node avatar = header ? Avatars.create(sender, m.senderId, 32) : new StackPane();
+      if (!header) ((StackPane) avatar).setPrefWidth(32);
       Region sp = new Region();
       HBox.setHgrow(sp, Priority.ALWAYS);
-      row.getChildren().addAll(avatar, col, sp);
+      row.getChildren().addAll(avatar, col, reactBox, sp);
     }
+    row.setOnMouseEntered(e -> react.setOpacity(1)); // chỉ hiện nút thả cảm xúc khi rê chuột vào hàng tin
+    row.setOnMouseExited(e -> {
+      if (!menu.isShowing()) react.setOpacity(0);
+    });
+    menu.setOnHidden(e -> react.setOpacity(row.isHover() ? 1 : 0));
     return row;
   }
 
@@ -1330,6 +1826,7 @@ public final class ChatMainController {
     if (c.unread != 0) {
       c.unread = 0;
       convList.refresh();
+      updateBadges();
     }
     if (lastReadSent.getOrDefault(c.id, 0L) >= last) return;
     lastReadSent.put(c.id, last);
@@ -1411,6 +1908,10 @@ public final class ChatMainController {
 
   public void setConnectionLost(boolean lost) {
     connBar.setVisible(lost);
+    if (lost) { // Server đã hủy cuộc gọi / phiên chia sẻ của mình khi đứt kết nối
+      calls.onConnectionLost();
+      shares.onConnectionLost();
+    }
   }
 
   /** Đăng nhập lại thành công: đồng bộ danh sách hội thoại và tin bị lỡ của hội thoại đang mở. */
@@ -1422,6 +1923,7 @@ public final class ChatMainController {
     refreshTypingLabel();
     lastReadSent.clear();
     refreshConvs();
+    refreshFriends();
     if (current != null && current.id != 0) {
       viewingLatest = true;
       isLoadingHistory.set(false);

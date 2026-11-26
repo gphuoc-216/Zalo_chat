@@ -2,6 +2,7 @@ package com.zalochat.client.media;
 
 import java.awt.Desktop;
 import java.nio.file.Path;
+import com.zalochat.client.ui.Icons;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -57,13 +58,14 @@ public final class VideoPlayerHelper {
     view.fitHeightProperty().bind(stage0.heightProperty());
     root.setCenter(stage0);
 
-    Button play = new Button("⏸");
+    Button play = new Button();
+    play.setGraphic(Icons.of(Icons.PAUSE, 20, "#FFFFFF"));
     play.getStyleClass().add("icon-btn");
     play.setOnAction(e -> {
       if (player.getStatus() == MediaPlayer.Status.PLAYING) player.pause();
       else player.play();
     });
-    player.statusProperty().addListener((o, a, s) -> play.setText(s == MediaPlayer.Status.PLAYING ? "⏸" : "▶"));
+    player.statusProperty().addListener((o, a, s) -> play.setGraphic(Icons.of(s == MediaPlayer.Status.PLAYING ? Icons.PAUSE : Icons.PLAY, 20, "#FFFFFF")));
     Slider seek = new Slider(0, 1, 0);
     HBox.setHgrow(seek, Priority.ALWAYS);
     Label time = new Label("0:00 / 0:00");
@@ -89,7 +91,7 @@ public final class VideoPlayerHelper {
       Platform.runLater(() -> root.setCenter(fallback(file, "Không phát được video này trong ứng dụng.")));
     });
 
-    HBox controls = new HBox(10, play, seek, time, new Label("🔊"), vol);
+    HBox controls = new HBox(10, play, seek, time, Icons.of(Icons.VOLUME, 18, "#FFFFFF"), vol);
     controls.setAlignment(Pos.CENTER);
     controls.setPadding(new Insets(8, 12, 8, 12));
     controls.setStyle("-fx-background-color: #1b2733;");

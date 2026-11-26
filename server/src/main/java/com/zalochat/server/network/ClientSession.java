@@ -201,6 +201,15 @@ public final class ClientSession {
     this.displayName = displayName;
   }
 
+  /** IP của client (đã bỏ scope-id IPv6) — Server báo cho đối phương để gửi UDP thoại trực tiếp. */
+  public String remoteIp() {
+    java.net.InetAddress a = socket.getInetAddress();
+    if (a == null) return null;
+    String h = a.getHostAddress();
+    int pct = h.indexOf('%');
+    return pct > 0 ? h.substring(0, pct) : h;
+  }
+
   public SocketAddress remoteAddress() {
     return socket.getRemoteSocketAddress();
   }

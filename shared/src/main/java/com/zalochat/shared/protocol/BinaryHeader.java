@@ -21,7 +21,11 @@ public record BinaryHeader(OpCode opCode, JsonNode json) {
   public static final int CHUNK_SIZE = 65_536;
 
   public enum OpCode {
-    UPLOAD(0x01), DOWNLOAD(0x02), DOWNLOAD_THUMB(0x03);
+    UPLOAD(0x01), DOWNLOAD(0x02), DOWNLOAD_THUMB(0x03),
+    /** Người trình chiếu đẩy khung hình JPEG: sau header là chuỗi [int32 độ dài | JPEG], độ dài 0 = kết thúc. */
+    SCREEN_FRAME_PUSH(0x04),
+    /** Người xem nhận khung hình: server trả 1 dòng JSON {"status":"OK"} rồi chuỗi [int32 độ dài | JPEG]; độ dài 0 = kết thúc. */
+    SCREEN_FRAME_SUBSCRIBE(0x05);
 
     public final int code;
 

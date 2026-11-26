@@ -13,7 +13,8 @@ final class Avatars {
 
   /** Avatar kèm chấm trạng thái (xanh = online, xám = offline) ở góc dưới phải. */
   static Node withPresence(String name, long colorKey, double size, boolean online) {
-    javafx.scene.shape.Circle dot = new javafx.scene.shape.Circle(size * 0.14, javafx.scene.paint.Color.web(online ? "#31c24d" : "#b0b8c4"));
+    if (!online) return create(name, colorKey, size); // chỉ hiện chấm xanh khi đang Online (giống Zalo)
+    javafx.scene.shape.Circle dot = new javafx.scene.shape.Circle(size * 0.14, javafx.scene.paint.Color.web("#31c24d"));
     dot.setStroke(javafx.scene.paint.Color.WHITE);
     dot.setStrokeWidth(2);
     StackPane p = new StackPane(create(name, colorKey, size), dot);
