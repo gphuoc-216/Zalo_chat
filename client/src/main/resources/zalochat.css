@@ -1,0 +1,140 @@
+.root {
+  -fx-font-family: "Segoe UI", Arial, sans-serif;
+  -fx-font-size: 14px;
+}
+
+.auth-root {
+  -fx-background-color: linear-gradient(to bottom right, #0068FF, #00A3FF);
+  -fx-padding: 24;
+}
+
+.card {
+  -fx-background-color: white;
+  -fx-background-radius: 14;
+  -fx-padding: 32;
+  -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.25), 24, 0.2, 0, 6);
+}
+
+.brand { -fx-font-size: 30px; -fx-font-weight: bold; -fx-text-fill: #0068FF; }
+.subtitle { -fx-text-fill: #5b6b7c; -fx-wrap-text: true; }
+.hello { -fx-font-size: 26px; -fx-font-weight: bold; -fx-text-fill: #1b2733; }
+
+.text-field, .password-field {
+  -fx-background-color: white;
+  -fx-background-radius: 8;
+  -fx-border-radius: 8;
+  -fx-border-color: #d7dde5;
+  -fx-padding: 10 12;
+}
+.text-field:focused, .password-field:focused { -fx-border-color: #0068FF; }
+.otp { -fx-font-size: 24px; -fx-alignment: center; }
+
+.primary {
+  -fx-background-color: #0068FF;
+  -fx-text-fill: white;
+  -fx-font-weight: bold;
+  -fx-background-radius: 8;
+  -fx-padding: 11 0;
+  -fx-cursor: hand;
+}
+.primary:hover { -fx-background-color: #0057d6; }
+.primary:disabled { -fx-opacity: 0.6; }
+
+.hyperlink { -fx-text-fill: #0068FF; }
+
+.error { -fx-text-fill: #d93025; }
+.notice {
+  -fx-background-color: #e8f1ff;
+  -fx-text-fill: #0b4fb3;
+  -fx-background-radius: 8;
+  -fx-padding: 8 12;
+}
+
+.sidebar { -fx-background-color: #0068FF; -fx-padding: 20 8; }
+.avatar {
+  -fx-background-color: white;
+  -fx-text-fill: #0068FF;
+  -fx-font-size: 20px;
+  -fx-font-weight: bold;
+  -fx-background-radius: 999;
+  -fx-min-width: 48; -fx-min-height: 48; -fx-pref-width: 48; -fx-pref-height: 48;
+  -fx-alignment: center;
+}
+.logout {
+  -fx-background-color: rgba(255,255,255,0.18);
+  -fx-text-fill: white;
+  -fx-background-radius: 8;
+  -fx-cursor: hand;
+}
+.logout:hover { -fx-background-color: rgba(255,255,255,0.3); }
+.content { -fx-background-color: #f4f7fb; -fx-padding: 24; }
+
+/* ===== Milestone 3: giao dien chat 2 cot ===== */
+.chat-root { -fx-background-color: #f4f7fb; }
+.side-panel { -fx-background-color: white; -fx-padding: 12; -fx-border-color: #e3e8ef; -fx-border-width: 0 1 0 0; }
+.side-top { -fx-padding: 0 0 4 0; }
+.me-name { -fx-font-weight: bold; -fx-text-fill: #1b2733; }
+.icon-btn { -fx-background-color: transparent; -fx-cursor: hand; -fx-font-size: 15px; }
+.icon-btn:hover { -fx-background-color: #eef3fb; -fx-background-radius: 8; }
+.logout-light { -fx-background-color: #eef3fb; -fx-text-fill: #0068FF; -fx-background-radius: 8; -fx-cursor: hand; -fx-padding: 8 0; }
+.conv-list { -fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0; }
+.conv-list .list-cell { -fx-padding: 8 6; -fx-background-color: transparent; -fx-cursor: hand; }
+.conv-list .list-cell:hover { -fx-background-color: #f1f5fb; -fx-background-radius: 8; }
+.conv-list .list-cell.conv-selected { -fx-background-color: #e5efff; -fx-background-radius: 8; }
+.conv-name { -fx-font-weight: bold; -fx-text-fill: #1b2733; }
+.conv-last { -fx-text-fill: #6b7a8a; -fx-font-size: 12px; }
+.conv-time { -fx-text-fill: #8895a4; -fx-font-size: 11px; }
+.unread-badge { -fx-background-color: #ff3b30; -fx-text-fill: white; -fx-background-radius: 999; -fx-padding: 1 6; -fx-font-size: 11px; -fx-font-weight: bold; }
+
+.chat-pane { -fx-background-color: #f4f7fb; }
+.chat-header { -fx-background-color: white; -fx-padding: 10 16; -fx-border-color: #e3e8ef; -fx-border-width: 0 0 1 0; }
+.chat-title { -fx-font-size: 16px; -fx-font-weight: bold; -fx-text-fill: #1b2733; }
+.msg-area { -fx-background: #f4f7fb; -fx-background-color: #f4f7fb; }
+.msg-area > .viewport { -fx-background-color: #f4f7fb; }
+.input-bar { -fx-background-color: white; -fx-padding: 10 14; -fx-border-color: #e3e8ef; -fx-border-width: 1 0 0 0; }
+.primary-small { -fx-background-color: #0068FF; -fx-text-fill: white; -fx-font-weight: bold; -fx-background-radius: 8; -fx-padding: 8 18; -fx-cursor: hand; }
+.link-btn { -fx-background-color: transparent; -fx-text-fill: #0068FF; -fx-cursor: hand; }
+.danger { -fx-background-color: #fdecea; -fx-text-fill: #d93025; -fx-background-radius: 8; -fx-cursor: hand; }
+.chip { -fx-background-color: #e5efff; -fx-text-fill: #0b4fb3; -fx-background-radius: 999; -fx-cursor: hand; }
+
+.date-divider { -fx-background-color: rgba(0,0,0,0.08); -fx-text-fill: #46566a; -fx-background-radius: 999; -fx-padding: 2 12; -fx-font-size: 11px; }
+.system-msg { -fx-text-fill: #8895a4; -fx-font-size: 12px; -fx-font-style: italic; }
+.bubble { -fx-background-radius: 12; -fx-padding: 8 12; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.06), 4, 0, 0, 1); }
+.bubble-mine { -fx-background-color: #E5EFFF; }
+.bubble-other { -fx-background-color: white; }
+.bubble-bare { -fx-background-color: transparent; -fx-effect: null; -fx-padding: 2 4; }
+.bubble-text { -fx-font-family: "Segoe UI", "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; -fx-text-fill: #1b2733; }
+.emoji-big { -fx-font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI", sans-serif; -fx-font-size: 36px; }
+.bubble-sender { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0068FF; }
+.bubble-time { -fx-font-size: 10px; -fx-text-fill: #8895a4; }
+.reaction-badge { -fx-background-color: white; -fx-border-color: #d7dde5; -fx-border-radius: 999; -fx-background-radius: 999; -fx-padding: 1 7; -fx-font-size: 12px; -fx-font-family: "Segoe UI", "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; -fx-cursor: hand; }
+.reaction-mine { -fx-background-color: #e5efff; -fx-border-color: #0068FF; }
+.emoji-btn { -fx-background-color: transparent; -fx-font-size: 18px; -fx-font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; -fx-cursor: hand; -fx-padding: 2 4; }
+.emoji-btn:hover { -fx-background-color: #eef3fb; -fx-background-radius: 6; }
+.emoji-picker { -fx-background-color: white; -fx-border-color: #d7dde5; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.2), 12, 0, 0, 2); }
+
+/* ===== Milestone 4: presence / typing / ket noi ===== */
+.conn-bar { -fx-background-color: #fff4e5; -fx-text-fill: #8a5300; -fx-padding: 6 12; -fx-font-weight: bold; -fx-alignment: center; }
+.typing-label { -fx-text-fill: #0068FF; -fx-font-style: italic; -fx-font-size: 12px; -fx-padding: 2 16; -fx-background-color: #f4f7fb; }
+.conv-presence { -fx-text-fill: #8895a4; -fx-font-size: 11px; }
+/* ===== Milestone 5: media (File / Anh / Video / Am thanh) ===== */
+.bubble-media { -fx-padding: 6; }
+.media-card { -fx-background-color: #f4f7fb; -fx-background-radius: 10; -fx-padding: 8 10; -fx-min-width: 280; }
+.file-icon { -fx-font-size: 26px; -fx-font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+.file-name { -fx-font-weight: bold; -fx-text-fill: #1b2733; }
+.file-size { -fx-text-fill: #8895a4; -fx-font-size: 11px; }
+.img-box { -fx-background-color: #e9eef5; -fx-background-radius: 8; }
+.img-placeholder { -fx-font-size: 28px; -fx-text-fill: #8895a4; }
+.video-card { -fx-background-color: #1b2733; -fx-background-radius: 10; }
+.video-play { -fx-font-size: 40px; -fx-text-fill: white; }
+.video-title { -fx-text-fill: white; -fx-font-weight: bold; }
+.video-meta { -fx-text-fill: #b8c4d2; -fx-font-size: 11px; }
+.voice-bubble { -fx-background-color: #f4f7fb; -fx-background-radius: 20; -fx-padding: 6 12; -fx-min-width: 260; }
+.voice-btn { -fx-background-color: #0068FF; -fx-text-fill: white; -fx-background-radius: 999; -fx-min-width: 32; -fx-min-height: 32; -fx-cursor: hand; }
+.voice-time { -fx-text-fill: #46566a; -fx-font-size: 11px; -fx-font-family: "Consolas", monospace; }
+.rec-bar { -fx-background-color: #fff4f4; -fx-padding: 8 12; -fx-border-color: #f1c4c4; -fx-border-width: 1 0 0 0; }
+.rec-dot { -fx-text-fill: #e03131; -fx-font-size: 16px; }
+.rec-time { -fx-font-family: "Consolas", monospace; -fx-font-weight: bold; -fx-text-fill: #e03131; }
+/* ===== Milestone 6: Mang LAN (UDP) ===== */
+.lan-badge { -fx-background-color: #fff4e5; -fx-text-fill: #8a5300; -fx-font-weight: bold; -fx-font-size: 11px; -fx-padding: 4 10; -fx-background-radius: 999; -fx-border-color: #f0c987; -fx-border-radius: 999; }
+.lan-warn { -fx-text-fill: #b45309; -fx-font-size: 12px; -fx-font-style: italic; }

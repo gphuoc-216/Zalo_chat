@@ -1,0 +1,21 @@
+# Bí mật — KHÔNG BAO GIỜ commit
+*.p12
+*.pfx
+*.jks
+*.key
+client/certs/server.crt
+.env
+.env.*
+!.env.example
+server/server.properties
+scripts/load-env.ps1
+
+# Build / IDE
+target/
+.idea/
+*.iml
+.vscode/
+
+# Dữ liệu runtime của server
+storage/
+*.log

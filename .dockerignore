@@ -1,0 +1,13 @@
+.git
+**/target/
+storage/
+*.p12
+*.pfx
+*.jks
+*.key
+.env
+.env.*
+server/server.properties
+scripts/load-env.ps1
+.idea/
+.vscode/

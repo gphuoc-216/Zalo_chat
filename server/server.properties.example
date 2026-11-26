@@ -1,0 +1,6 @@
+# Copy thành server/server.properties (file này bị .gitignore). Biến môi trường luôn được ưu tiên hơn file.
+DB_URL=jdbc:mysql://localhost:3306/zalochat?useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
+DB_USER=root
+# DB_PASSWORD=...        (nên đặt bằng biến môi trường)
+CHAT_CERT_PATH=server/certs/server.p12
+# CHAT_CERT_PASSWORD=... (nên đặt bằng biến môi trường)

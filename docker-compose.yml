@@ -1,0 +1,45 @@
+# MySQL 8.0 + ZaloChat Server. Cần file .env (copy từ .env.example) và server/certs/server.p12 (scripts/gen-certs).
+services:
+  mysql:
+    image: mysql:8.0
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?đặt trong .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # chỉ chạy lần đầu khi volume còn trống
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  server:
+    build: .
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DB_URL: "jdbc:mysql://mysql:3306/zalochat?useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true"
+      DB_USER: root
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      CHAT_CERT_PASSWORD: ${CHAT_CERT_PASSWORD:?đặt trong .env}
+      TRANSFER_TOKEN_SECRET: ${TRANSFER_TOKEN_SECRET:?đặt trong .env}
+      MAIL_DEV_LOG: ${MAIL_DEV_LOG:-true}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    ports:
+      - "5000:5000"
+      - "5001:5001"
+    volumes:
+      - ./server/certs:/app/certs:ro
+      - storage:/data/storage
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  storage:
