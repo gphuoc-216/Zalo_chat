@@ -53,37 +53,63 @@ public final class UdpMulticastRoom implements AutoCloseable {
           });
   private MulticastSocket socket;
   private InetSocketAddress group;
-  private NetworkInterface nif;
+  private List<NetworkInterface> nifs = List.of();
   private boolean closedForGood;
+  /** Khóa (người gửi | giờ gửi | nội dung) của các tin vừa nhận: hai máy chung nhiều mạng (Wi-Fi + Radmin) nhận 1 tin nhiều lần → chỉ hiện 1 lần. */
+  private final Map<String, Boolean> recent = java.util.Collections.synchronizedMap(new LinkedHashMap<>(128, 0.75f, false) {
+    @Override
+    protected boolean removeEldestEntry(Map.Entry<String, Boolean> e) {
+      return size() > 128;
+    }
+  });
 
   public UdpMulticastRoom(String username, Consumer<Incoming> listener) {
     this.username = username;
     this.listener = listener;
   }
 
-  /** Tham gia nhóm trên card mạng IPv4 phù hợp nhất (xem {@link #pickInterface()}). */
+  /**
+   * Tham gia nhóm trên MỌI card mạng IPv4 đang chạy (Wi-Fi, LAN, Radmin/VPN, VMware...): chọn 1 card dễ chọn nhầm card ảo
+   * (VMware VMnet) khiến máy khác trên Radmin không nhận được tin. Không có card thật thì dùng loopback (demo 1 máy).
+   */
   public void join(String groupAddress, int port) throws IOException {
-    join(groupAddress, port, pickInterface());
+    List<NetworkInterface> all = multicastInterfaces();
+    if (all.isEmpty() && loopbackInterface() != null) all = List.of(loopbackInterface());
+    join(groupAddress, port, all);
+  }
+
+  public void join(String groupAddress, int port, NetworkInterface iface) throws IOException {
+    join(groupAddress, port, iface == null ? List.<NetworkInterface>of() : List.of(iface));
   }
 
   /**
    * @param groupAddress IPv4 lớp D 224.0.0.0 – 239.255.255.255
    * @throws IOException (kèm gợi ý) khi hệ điều hành/tường lửa/card mạng chặn multicast; socket được đóng sạch, UI nên đề nghị dùng Group Chat TCP qua Server
    */
-  public synchronized void join(String groupAddress, int port, NetworkInterface iface) throws IOException {
+  public synchronized void join(String groupAddress, int port, List<NetworkInterface> ifaces) throws IOException {
     if (closedForGood) throw new IOException("Đã đóng");
     if (socket != null) throw new IllegalStateException("Đang ở trong phòng, hãy rời nhóm trước");
     if (port < 1 || port > 65_535) throw new IllegalArgumentException("Cổng không hợp lệ");
     InetAddress addr = parseGroup(groupAddress);
-    if (iface == null) throw new IOException("Không có card mạng IPv4 nào hỗ trợ multicast. Hãy dùng Group Chat TCP qua Server.");
+    if (ifaces.isEmpty()) throw new IOException("Không có card mạng IPv4 nào hỗ trợ multicast. Hãy dùng Group Chat TCP qua Server.");
     MulticastSocket s = new MulticastSocket(null);
     InetSocketAddress g = new InetSocketAddress(addr, port);
+    List<NetworkInterface> joined = new ArrayList<>();
     try {
       s.setReuseAddress(true); // nhiều cửa sổ/ứng dụng trên cùng máy cùng nghe cổng này
       s.bind(new InetSocketAddress(port));
       s.setTimeToLive(1); // chỉ trong LAN, không qua router
-      s.setNetworkInterface(iface);
-      s.joinGroup(g, iface); // API Java 17 (có chỉ định interface), không dùng joinGroup(InetAddress) deprecated
+      IOException last = null;
+      for (NetworkInterface iface : ifaces) {
+        try {
+          s.joinGroup(g, iface); // API Java 17 (có chỉ định interface), không dùng joinGroup(InetAddress) deprecated
+          joined.add(iface);
+        } catch (IOException e) { // 1 card từ chối multicast không làm hỏng các card khác
+          last = e;
+        }
+      }
+      if (joined.isEmpty()) throw last != null ? last : new IOException("không card nào nhận multicast");
+      s.setNetworkInterface(joined.get(0));
     } catch (IOException | RuntimeException e) {
       s.close();
       throw new IOException("Không tham gia được nhóm " + groupAddress + ":" + port + " (" + e.getMessage()
@@ -91,7 +117,7 @@ public final class UdpMulticastRoom implements AutoCloseable {
     }
     socket = s;
     group = g;
-    nif = iface;
+    nifs = List.copyOf(joined);
     Thread t = new Thread(() -> receiveLoop(s), "udp-multicast-recv");
     t.setDaemon(true);
     t.start();
@@ -102,7 +128,8 @@ public final class UdpMulticastRoom implements AutoCloseable {
   }
 
   public synchronized String describe() {
-    return socket == null ? "" : group.getAddress().getHostAddress() + ":" + group.getPort() + " qua " + nif.getDisplayName();
+    return socket == null ? "" : group.getAddress().getHostAddress() + ":" + group.getPort() + " qua "
+        + String.join(", ", nifs.stream().map(NetworkInterface::getDisplayName).toList());
   }
 
   /** Rời nhóm: leaveGroup rồi đóng socket (luôn đóng, kể cả khi leaveGroup lỗi). An toàn khi gọi nhiều lần. */
@@ -111,9 +138,13 @@ public final class UdpMulticastRoom implements AutoCloseable {
     socket = null;
     if (s == null) return;
     try {
-      s.leaveGroup(group, nif);
-    } catch (IOException e) {
-      log.debug("leaveGroup: {}", e.toString());
+      for (NetworkInterface nif : nifs) {
+        try {
+          s.leaveGroup(group, nif);
+        } catch (IOException e) {
+          log.debug("leaveGroup: {}", e.toString());
+        }
+      }
     } finally {
       s.close();
     }
@@ -125,9 +156,11 @@ public final class UdpMulticastRoom implements AutoCloseable {
     }
     MulticastSocket s;
     InetSocketAddress g;
+    List<NetworkInterface> out;
     synchronized (this) {
       s = socket;
       g = group;
+      out = nifs;
     }
     if (s == null) return CompletableFuture.failedFuture(new IOException("Chưa tham gia nhóm"));
     Map<String, Object> m = new LinkedHashMap<>();
@@ -139,11 +172,18 @@ public final class UdpMulticastRoom implements AutoCloseable {
     byte[] data = JsonUtil.toJson(m).getBytes(StandardCharsets.UTF_8);
     return CompletableFuture.runAsync(
         () -> {
-          try {
-            s.send(new DatagramPacket(data, data.length, g));
-          } catch (IOException e) {
-            throw new java.io.UncheckedIOException(e);
+          IOException last = null;
+          int ok = 0;
+          for (NetworkInterface nif : out) { // gửi ra từng card; chỉ luồng sender đổi card gửi nên không tranh chấp
+            try {
+              s.setNetworkInterface(nif);
+              s.send(new DatagramPacket(data, data.length, g));
+              ok++;
+            } catch (IOException e) {
+              last = e;
+            }
           }
+          if (ok == 0 && last != null) throw new java.io.UncheckedIOException(last);
         },
         sender);
   }
@@ -184,6 +224,7 @@ public final class UdpMulticastRoom implements AutoCloseable {
     // Multicast loopback làm máy gửi nghe lại chính gói của mình: UI đã tự hiện tin đi nên bỏ gói trùng tên + xuất phát từ máy này
     if (from.equals(username) && isLocal(p.getAddress())) return;
     long sent = n.path("sentTimeMs").asLong(0);
+    if (recent.put(from + "|" + sent + "|" + n.get("content").asText(), Boolean.TRUE) != null) return; // cùng tin đến qua card khác
     long now = System.currentTimeMillis();
     listener.accept(new Incoming(from, n.get("content").asText(), sent, now, Math.abs(now - sent) > UdpP2pChat.CLOCK_SKEW_MS));
   }
@@ -206,6 +247,20 @@ public final class UdpMulticastRoom implements AutoCloseable {
     } catch (java.net.UnknownHostException e) {
       throw new IllegalArgumentException("Địa chỉ nhóm không hợp lệ");
     }
+  }
+
+  /** Mọi card IPv4 đang chạy, hỗ trợ multicast, không phải loopback và có địa chỉ không phải 169.254.x.x. */
+  public static List<NetworkInterface> multicastInterfaces() {
+    List<NetworkInterface> out = new ArrayList<>();
+    try {
+      for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+        if (!ni.isUp() || ni.isLoopback() || !ni.supportsMulticast()) continue;
+        if (ni.getInterfaceAddresses().stream().anyMatch(a -> a.getAddress() instanceof Inet4Address v4 && !v4.isLinkLocalAddress())) out.add(ni);
+      }
+    } catch (SocketException e) {
+      log.debug("Liệt kê card mạng lỗi: {}", e.toString());
+    }
+    return out;
   }
 
   /** Card IPv4 đang chạy, hỗ trợ multicast; ưu tiên card thật (không loopback, không 169.254.x.x, không ảo), rồi tới loopback (test 1 máy). null nếu không có. */

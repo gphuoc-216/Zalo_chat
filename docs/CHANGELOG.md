@@ -14,6 +14,9 @@
 
 ## [Unreleased]
 
+### 2026-11-28 — Sửa phòng UDP Multicast chọn nhầm card mạng ảo
+- `UdpMulticastRoom`: tham gia + gửi multicast trên **mọi** card IPv4 đang chạy (trước đây chỉ 1 card → chọn nhầm VMware VMnet8 nên máy khác qua Radmin không nhận được); lọc tin trùng khi 2 máy chung nhiều mạng. `LanUdpIntegrationTest` 6/6 PASS.
+
 ### 2026-11-28 — Phòng họp: gọi nhóm + nhiều người chia sẻ màn hình cùng lúc
 - **Gọi thoại nhóm** (PacketType mới `GROUP_CALL_JOIN` / `GROUP_CALL_LEAVE` / `GROUP_CALL_STATE`): `server/.../service/GroupCallService.java` (phòng theo hội thoại, tối đa 8 người, tự rời khi mất kết nối, chặn chéo với gọi 1-1); âm thanh UDP mesh, không qua Server. **Chưa ghi vào API-CONTRACTS.md** (chờ đồng ý sửa docs).
 - `VoiceCallManager`: gửi tới nhiều người, jitter buffer riêng từng nguồn, trộn PCM khi phát; API 1-1 cũ giữ nguyên.
