@@ -3,7 +3,7 @@
 *.pfx
 *.jks
 *.key
-client/certs/server.crt
+# client/certs/server.crt is a PUBLIC cert, committed so clones can connect
 .env
 .env.*
 !.env.example

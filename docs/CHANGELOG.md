@@ -14,6 +14,11 @@
 
 ## [Unreleased]
 
+### 2026-11-28 — Client chạy được trên máy khác qua Radmin VPN
+- Thêm Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/`, Maven 3.9.9) — máy Client chỉ cần JDK 17.
+- `scripts/run-client.ps1`: bỏ qua `load-env.ps1` nếu không có, tự dò JDK 17, mặc định `-ServerHost 26.50.180.65` (IP Radmin của máy Server).
+- Commit `client/certs/server.crt` (chứng chỉ công khai, SAN gồm `26.50.180.65`) — bỏ khỏi `.gitignore`. `server.p12` vẫn không commit.
+
 ### Added
 - Khởi tạo bộ tài liệu đặc tả & quy chuẩn cho AI Coding Agent (`CLAUDE.md`, `docs/PRD.md`, `docs/ARCHITECTURE.md`, `docs/API-CONTRACTS.md`, `docs/DATA-SCHEMA.md`, `docs/DECISIONS.md`, `docs/PROJECT-RULES.md`, `docs/quy_trinh.md`, `docs/CHANGELOG.md`).
 
