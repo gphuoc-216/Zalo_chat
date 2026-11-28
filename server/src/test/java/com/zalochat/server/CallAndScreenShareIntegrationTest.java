@@ -348,9 +348,9 @@ class CallAndScreenShareIntegrationTest extends ChatTestBase {
       assertTrue(push.get("sharing").asBoolean());
       assertEquals("An", push.get("sharerName").asText());
     }
-    expectError(ErrorCode.ERR_CHAT_002, b.call(PacketType.SCREEN_SHARE_START, Map.of("conversationId", group))); // 1 người trình chiếu / hội thoại
     expectError(ErrorCode.ERR_CHAT_002, a.call(PacketType.SCREEN_SHARE_START, Map.of("conversationId", p2p))); // 1 người chỉ phát 1 nơi
-    expectError(ErrorCode.ERR_CHAT_001, b.call(PacketType.SCREEN_SHARE_STOP, Map.of("conversationId", group)));
+    // B chưa phát: STOP chỉ dừng phiên của chính mình → idempotent, phiên của A vẫn còn
+    assertFalse(expect(PacketType.SCREEN_SHARE_STATE, b.call(PacketType.SCREEN_SHARE_STOP, Map.of("conversationId", group))).payload().get("sharing").asBoolean());
 
     TlsBinaryClient ba = binary(a), bb = binary(b), bc = binary(c), bd = binary(d);
     assertMedia("ERR_CHAT_001", () -> bd.openScreenSubscribe(group)); // người ngoài hội thoại không xem được
@@ -428,5 +428,99 @@ class CallAndScreenShareIntegrationTest extends ChatTestBase {
     assertSame(ScreenShareService.Subscriber.END, s.next(100));
     s.offer(new byte[] {9});
     assertNull(s.next(20), "đã đóng thì không nhận thêm khung");
+  }
+
+  // ======================================================== 3. Phòng họp (nhiều người)
+
+  @Test
+  void screenShare_multipleSharersAtOnce_subscribeBySharer() throws Exception {
+    User an = newUser("An"), binh = newUser("Binh"), chi = newUser("Chi");
+    TestClient a = loginOn(an), b = loginOn(binh), c = loginOn(chi);
+    Map<String, Object> gm = new HashMap<>();
+    gm.put("name", "Phong hop");
+    gm.put("memberIds", List.of(b.userId, c.userId));
+    long group = expect(PacketType.GROUP_CREATED, a.call(PacketType.GROUP_CREATE, gm)).payload().get("conversationId").asLong();
+
+    expect(PacketType.SCREEN_SHARE_STATE, a.call(PacketType.SCREEN_SHARE_START, Map.of("conversationId", group)));
+    expect(PacketType.SCREEN_SHARE_STATE, b.call(PacketType.SCREEN_SHARE_START, Map.of("conversationId", group))); // cùng lúc với A
+    TlsBinaryClient ba = binary(a), bb = binary(b), bc = binary(c);
+    try (TlsBinaryClient.ScreenPush pa = ba.openScreenPush(group);
+        TlsBinaryClient.ScreenPush pb = bb.openScreenPush(group);
+        TlsBinaryClient.ScreenSubscription seeA = bc.openScreenSubscribe(group, a.userId);
+        TlsBinaryClient.ScreenSubscription seeB = bc.openScreenSubscribe(group, b.userId)) {
+      assertMedia("ERR_CHAT_003", () -> bc.openScreenSubscribe(group, c.userId)); // C không chia sẻ
+      byte[] fa = ScreenShareManager.encodeJpeg(screen(640, 360, 10), ScreenShareManager.MAX_WIDTH, ScreenShareManager.JPEG_QUALITY);
+      byte[] fb = ScreenShareManager.encodeJpeg(screen(640, 360, 220), ScreenShareManager.MAX_WIDTH, ScreenShareManager.JPEG_QUALITY);
+      pa.send(fa);
+      pb.send(fb);
+      assertArrayEquals(fa, seeA.readFrame(), "kênh xem A chỉ nhận khung của A");
+      assertArrayEquals(fb, seeB.readFrame(), "kênh xem B chỉ nhận khung của B");
+
+      expect(PacketType.SCREEN_SHARE_STATE, b.call(PacketType.SCREEN_SHARE_STOP, Map.of("conversationId", group)));
+      assertNull(seeB.readFrame(), "B dừng → chỉ kênh xem B kết thúc");
+      pa.send(fb);
+      assertArrayEquals(fb, seeA.readFrame(), "phiên của A không bị ảnh hưởng");
+    }
+  }
+
+  @Test
+  void groupCall_join_state_mesh_audio_leave_disconnect() throws Exception {
+    User an = newUser("An"), binh = newUser("Binh"), chi = newUser("Chi"), dung = newUser("Dung");
+    TestClient a = loginOn(an), b = loginOn(binh), c = loginOn(chi), d = loginOn(dung);
+    Map<String, Object> gm = new HashMap<>();
+    gm.put("name", "Hop nhom");
+    gm.put("memberIds", List.of(b.userId, c.userId));
+    long group = expect(PacketType.GROUP_CREATED, a.call(PacketType.GROUP_CREATE, gm)).payload().get("conversationId").asLong();
+
+    expectError(ErrorCode.ERR_CHAT_001, d.call(PacketType.GROUP_CALL_JOIN, Map.of("conversationId", group, "udpPort", 40_000))); // người ngoài
+    expectError(ErrorCode.ERR_CHAT_002, a.call(PacketType.GROUP_CALL_JOIN, Map.of("conversationId", group, "udpPort", 0)));
+
+    FakeDevices da = new FakeDevices(0x0A), db = new FakeDevices(0x0B), dc = new FakeDevices(0x0C);
+    List<String> errors = Collections.synchronizedList(new ArrayList<>());
+    try (VoiceCallManager ma = new VoiceCallManager(da, errors::add);
+        VoiceCallManager mb = new VoiceCallManager(db, errors::add);
+        VoiceCallManager mc = new VoiceCallManager(dc, errors::add)) {
+      JsonNode s1 = expect(PacketType.GROUP_CALL_STATE, a.call(PacketType.GROUP_CALL_JOIN, Map.of("conversationId", group, "udpPort", ma.open()))).payload();
+      assertEquals(1, s1.get("participants").size());
+      assertEquals(1, b.awaitPush(PacketType.GROUP_CALL_STATE).payload().get("participants").size(), "thành viên chưa vào cũng thấy phòng đang họp");
+      ma.start(peers(s1, a.userId));
+
+      JsonNode s2 = expect(PacketType.GROUP_CALL_STATE, b.call(PacketType.GROUP_CALL_JOIN, Map.of("conversationId", group, "udpPort", mb.open()))).payload();
+      mb.start(peers(s2, b.userId));
+      ma.setPeers(peers(a.awaitPush(PacketType.GROUP_CALL_STATE).payload(), a.userId));
+      JsonNode s3 = expect(PacketType.GROUP_CALL_STATE, c.call(PacketType.GROUP_CALL_JOIN, Map.of("conversationId", group, "udpPort", mc.open()))).payload();
+      assertEquals(3, s3.get("participants").size());
+      mc.start(peers(s3, c.userId));
+      ma.setPeers(peers(a.awaitPush(PacketType.GROUP_CALL_STATE).payload(), a.userId));
+      JsonNode bState;
+      do { // B đã nhận STATE lúc A vào trước khi B tham gia: lấy bản mới nhất có đủ 3 người
+        bState = b.awaitPush(PacketType.GROUP_CALL_STATE).payload();
+      } while (bState.get("participants").size() < 3);
+      mb.setPeers(peers(bState, b.userId));
+
+      expect(PacketType.CALL_BUSY, a.call(PacketType.CALL_INVITE, invite(uuid(), null, d.userId, 40_000))); // đang họp → bận với gọi 1-1
+      // C nghe được cả A và B: tiếng được trộn nên mỗi khung phát ra có marker A + B cộng lại
+      waitUntil(() -> dc.played.stream().anyMatch(f -> f[4] == (byte) (0x0A + 0x0B)), "C nghe trộn tiếng A + B");
+      waitUntil(() -> da.played.stream().anyMatch(f -> f[4] == (byte) (0x0B + 0x0C)), "A nghe trộn tiếng B + C");
+
+      JsonNode afterLeave = expect(PacketType.GROUP_CALL_STATE, b.call(PacketType.GROUP_CALL_LEAVE, Map.of("conversationId", group))).payload();
+      assertEquals(2, afterLeave.get("participants").size());
+      c.close(); // mất kết nối → tự rời phòng
+      JsonNode last;
+      do {
+        last = a.awaitPush(PacketType.GROUP_CALL_STATE).payload();
+      } while (last.get("participants").size() != 1);
+      assertEquals(a.userId, last.get("participants").get(0).get("userId").asLong());
+      expect(PacketType.GROUP_CALL_STATE, a.call(PacketType.GROUP_CALL_LEAVE, Map.of("conversationId", group)));
+    }
+    assertTrue(errors.isEmpty(), errors.toString());
+  }
+
+  static List<java.net.InetSocketAddress> peers(JsonNode state, long me) {
+    List<java.net.InetSocketAddress> out = new ArrayList<>();
+    for (JsonNode p : state.get("participants")) {
+      if (p.get("userId").asLong() != me) out.add(new java.net.InetSocketAddress(p.get("ip").asText(), p.get("udpPort").asInt()));
+    }
+    return out;
   }
 }

@@ -202,6 +202,10 @@ public final class ChatMainController {
   private final Button callBtn = new Button();
   private final Button shareBtn = new Button();
   private final HBox shareBar = new HBox(10);
+  private final HBox callBar = new HBox(10); // "Cuộc gọi nhóm đang diễn ra" [Tham gia]
+  private final Label callLabel = new Label();
+  private final Button callAction = new Button();
+  private final Button watchOthersBtn = new Button("Xem màn hình");
   private final Label shareLabel = new Label();
   private final Button shareAction = new Button();
   private final StackPane headerAvatar = new StackPane();
@@ -215,6 +219,7 @@ public final class ChatMainController {
   private boolean unreadOnly;
   private final CallController calls;
   private final ScreenShareController shares;
+  private final GroupCallController groupCalls;
   private final Label title = new Label("Chọn một hội thoại để bắt đầu");
   private final Label subtitle = new Label();
   private final Button manageBtn = new Button();
@@ -259,6 +264,7 @@ public final class ChatMainController {
     this.media = new MediaBubbles(app, this::window);
     this.calls = new CallController(app, this::window, this::toast);
     this.shares = new ScreenShareController(app, this::window, this::toast, this::refreshShareBar, () -> me.userId());
+    this.groupCalls = new GroupCallController(app, this::window, this::toast, this::refreshShareBar, () -> me.userId(), shares);
   }
 
   private Window window() {
@@ -657,7 +663,10 @@ public final class ChatMainController {
     manageBtn.getStyleClass().add("round-btn");
     manageBtn.setOnAction(e -> manageGroup());
     callBtn.setOnAction(e -> {
-      if (current != null && !current.isGroup()) calls.startCall(peerId(current), convTitle(current), current.id == 0 ? null : current.id);
+      if (current == null) return;
+      if (current.isGroup()) groupCalls.join(current.id, convTitle(current), calls.inCall()); // phòng họp nhóm
+      else if (groupCalls.inRoom()) toast("Bạn đang ở cuộc gọi nhóm");
+      else calls.startCall(peerId(current), convTitle(current), current.id == 0 ? null : current.id);
     });
     shareBtn.setOnAction(e -> {
       if (current == null) return;
@@ -703,6 +712,20 @@ public final class ChatMainController {
     shareBar.getStyleClass().add("share-bar");
     shareBar.setVisible(false);
     shareBar.managedProperty().bind(shareBar.visibleProperty());
+    watchOthersBtn.getStyleClass().addAll("mini", "mini-primary");
+    watchOthersBtn.managedProperty().bind(watchOthersBtn.visibleProperty());
+    watchOthersBtn.setVisible(false);
+    shareBar.getChildren().add(shareBar.getChildren().size() - 2, watchOthersBtn);
+
+    callLabel.getStyleClass().add("share-label");
+    callAction.getStyleClass().addAll("mini", "mini-primary");
+    Region callSp = new Region();
+    HBox.setHgrow(callSp, Priority.ALWAYS);
+    callBar.getChildren().setAll(Icons.of(Icons.CALL, 16, "#0B4FB3"), callLabel, callSp, callAction);
+    callBar.setAlignment(Pos.CENTER_LEFT);
+    callBar.getStyleClass().add("share-bar");
+    callBar.setVisible(false);
+    callBar.managedProperty().bind(callBar.visibleProperty());
 
     searchResults.setPrefHeight(160);
     searchResults.setVisible(false);
@@ -780,7 +803,7 @@ public final class ChatMainController {
     typingLabel.visibleProperty().bind(typingLabel.textProperty().isNotEmpty());
     input.textProperty().addListener((o, a, t) -> onTyping(t));
 
-    VBox top = new VBox(header, searchRow, shareBar, notice, searchResults, latestBtn);
+    VBox top = new VBox(header, searchRow, callBar, shareBar, notice, searchResults, latestBtn);
     BorderPane pane = new BorderPane();
     pane.setTop(top);
     pane.setCenter(scroll);
@@ -808,6 +831,7 @@ public final class ChatMainController {
   /** Gọi khi rời màn hình chat (đăng xuất, bị đá, thoát app): đóng mọi socket UDP LAN, dừng ghi âm. Idempotent. */
   public void dispose() {
     calls.shutdown();
+    groupCalls.shutdown();
     shares.shutdown();
     if (lan != null) lan.close();
     if (recording) {
@@ -827,7 +851,8 @@ public final class ChatMainController {
     callBtn.setDisable(!on);
     shareBtn.setDisable(!on);
     manageBtn.setVisible(on && current != null && current.isGroup());
-    callBtn.setVisible(on && current != null && !current.isGroup()); // Gọi thoại chỉ có ở hội thoại 1-1
+    callBtn.setVisible(on && current != null && (!current.isGroup() || current.id != 0)); // nhóm: phòng họp nhiều người
+    callBtn.setTooltip(new Tooltip(current != null && current.isGroup() ? "Cuộc gọi nhóm (phòng họp)" : "Gọi thoại"));
     shareBtn.setVisible(on);
     searchBtn.setVisible(on);
     if (!on) {
@@ -857,27 +882,51 @@ public final class ChatMainController {
         });
   }
 
-  /** Banner DUY NHẤT của hội thoại đang mở: "<Tên> đang chia sẻ màn hình" [Xem] hoặc "Bạn đang chia sẻ màn hình" [Hiện xem trước] [Dừng chia sẻ]. */
+  /**
+   * Banner của hội thoại đang mở: thanh cuộc gọi nhóm ("N người đang trong cuộc gọi" [Tham gia]/[Mở phòng họp]) và thanh chia sẻ màn hình
+   * ("A, B đang chia sẻ màn hình" [Xem] hoặc "Bạn đang chia sẻ..." [Xem màn hình] [Hiện xem trước] [Dừng chia sẻ]).
+   */
   private void refreshShareBar() {
-    ScreenShareController.Sharer s = current == null || current.id == 0 ? null : shares.sharerOf(current.id);
-    shareBar.setVisible(s != null);
-    if (s == null) {
+    if (groupCalls != null) groupCalls.onShareChanged();
+    refreshCallBar();
+    long conv = current == null ? 0 : current.id;
+    List<ScreenShareController.Sharer> all = conv == 0 ? List.of() : shares.sharersOf(conv);
+    shareBar.setVisible(!all.isEmpty());
+    if (all.isEmpty()) {
       previewBtn.setVisible(false);
+      watchOthersBtn.setVisible(false);
       shareBtn.setTooltip(new Tooltip("Chia sẻ màn hình"));
       return;
     }
-    long conv = current.id;
     boolean mine = shares.isSharing(conv);
-    shareLabel.setText(mine ? "Bạn đang chia sẻ màn hình" : names.getOrDefault(s.userId(), s.name()) + " đang chia sẻ màn hình");
+    List<String> others = shares.othersOf(conv).stream().map(x -> names.getOrDefault(x.userId(), x.name())).toList();
+    String who = String.join(", ", others);
+    shareLabel.setText(mine ? (others.isEmpty() ? "Bạn đang chia sẻ màn hình" : "Bạn và " + who + " đang chia sẻ màn hình") : who + " đang chia sẻ màn hình");
     shareAction.setText(mine ? "Dừng chia sẻ" : "Xem");
     shareAction.getStyleClass().removeAll("mini-primary", "danger");
     shareAction.getStyleClass().add(mine ? "danger" : "mini-primary");
     previewBtn.setVisible(mine);
+    watchOthersBtn.setVisible(mine && !others.isEmpty());
+    watchOthersBtn.setOnAction(e -> shares.watch(conv));
     shareAction.setOnAction(e -> {
       if (mine) shares.toggle(conv);
       else shares.watch(conv);
     });
     shareBtn.setTooltip(new Tooltip(mine ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"));
+  }
+
+  private void refreshCallBar() {
+    long conv = current == null ? 0 : current.id;
+    List<GroupCallController.Participant> ps = conv == 0 || groupCalls == null ? List.of() : groupCalls.participants(conv);
+    callBar.setVisible(!ps.isEmpty());
+    if (ps.isEmpty()) return;
+    boolean joined = groupCalls.inRoom(conv);
+    callLabel.setText(joined ? "Bạn đang trong cuộc gọi nhóm (" + ps.size() + " người)" : ps.size() + " người đang trong cuộc gọi nhóm");
+    callAction.setText(joined ? "Mở phòng họp" : "Tham gia");
+    callAction.setOnAction(e -> {
+      if (joined) groupCalls.showDialog();
+      else groupCalls.join(conv, convTitle(current), calls.inCall());
+    });
   }
 
   private void toast(String text) {
@@ -1543,6 +1592,7 @@ public final class ChatMainController {
       case USER_PROFILE_UPDATED -> applyProfile(n);
       case CALL_INCOMING, CALL_ACCEPT, CALL_REJECT, CALL_END, CALL_BUSY -> calls.onPush(p);
       case SCREEN_SHARE_STATE -> shares.onState(n);
+      case GROUP_CALL_STATE -> groupCalls.onState(n);
       default -> { }
     }
   }
@@ -1910,6 +1960,7 @@ public final class ChatMainController {
     connBar.setVisible(lost);
     if (lost) { // Server đã hủy cuộc gọi / phiên chia sẻ của mình khi đứt kết nối
       calls.onConnectionLost();
+      groupCalls.onConnectionLost();
       shares.onConnectionLost();
     }
   }

@@ -4,10 +4,15 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.net.SocketException;
 import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingDeque;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -19,7 +24,7 @@ import javax.sound.sampled.SourceDataLine;
 import javax.sound.sampled.TargetDataLine;
 
 /**
- * Thoại 1-1 thời gian thực qua UDP (không qua Server). Mỗi khung = 20 ms PCM 16 kHz / 16-bit / mono (640 byte) + header 12 byte
+ * Thoại thời gian thực qua UDP (không qua Server): 1-1 hoặc nhóm (mesh — gửi mỗi khung tới mọi người, trộn tiếng các nguồn khi phát). Mỗi khung = 20 ms PCM 16 kHz / 16-bit / mono (640 byte) + header 12 byte
  * [magic int32 | seq int32 | timestamp ms int32]. Nhận: bỏ gói sai magic, gói trễ/đảo/trùng {@code seq}; jitter buffer nhẹ (đợi 3 khung rồi mới phát).
  * Micro/loa được trừu tượng hóa bằng {@link Devices} để test chạy được không cần phần cứng. Mọi tài nguyên đóng trong {@code finally}; {@link #close()} idempotent.
  */
@@ -112,7 +117,16 @@ public final class VoiceCallManager implements AutoCloseable {
   private final Consumer<String> onError;
   private final AtomicBoolean closed = new AtomicBoolean();
   private final AtomicBoolean failed = new AtomicBoolean();
-  private final LinkedBlockingDeque<byte[]> jitter = new LinkedBlockingDeque<>();
+  /** Một nguồn âm thanh (theo địa chỉ IP:cổng gửi tới): seq + jitter buffer riêng. */
+  private static final class Stream {
+    final LinkedBlockingDeque<byte[]> jitter = new LinkedBlockingDeque<>();
+    boolean any;
+    int last;
+    volatile boolean primed;
+  }
+
+  private final Map<SocketAddress, Stream> streams = new ConcurrentHashMap<>();
+  private final List<InetSocketAddress> peers = new CopyOnWriteArrayList<>();
   private final AtomicLong sent = new AtomicLong();
   private final AtomicLong received = new AtomicLong();
   private final AtomicLong dropped = new AtomicLong();
@@ -145,15 +159,20 @@ public final class VoiceCallManager implements AutoCloseable {
    * @return false nếu không bắt đầu được.
    */
   public boolean start(String peerIp, int peerPort) {
-    DatagramSocket s = socket;
-    if (s == null || closed.get()) return false;
-    InetAddress peer;
     try {
-      peer = InetAddress.getByName(peerIp);
+      return start(List.of(new InetSocketAddress(InetAddress.getByName(peerIp), peerPort)));
     } catch (IOException e) {
       fail("Địa chỉ của người nghe không hợp lệ");
       return false;
     }
+  }
+
+  /** Bắt đầu cuộc gọi nhóm với danh sách người nhận ban đầu (có thể rỗng: ngồi chờ người khác vào). */
+  public boolean start(List<InetSocketAddress> initialPeers) {
+    DatagramSocket s = socket;
+    if (s == null || closed.get()) return false;
+    peers.clear();
+    peers.addAll(initialPeers);
     Mic mic = null;
     Speaker spk = null;
     try {
@@ -167,10 +186,19 @@ public final class VoiceCallManager implements AutoCloseable {
     }
     Mic fm = mic;
     Speaker fs = spk;
-    captureThread = thread("voice-capture", () -> captureLoop(s, fm, peer, peerPort));
+    captureThread = thread("voice-capture", () -> captureLoop(s, fm));
     receiveThread = thread("voice-receive", () -> receiveLoop(s));
     playThread = thread("voice-playback", () -> playLoop(fs));
     return true;
+  }
+
+  /**
+   * Cập nhật danh sách người nhận khi có người vào/rời phòng. Không xóa nguồn nhận theo danh sách này: địa chỉ Server thấy có thể khác địa chỉ
+   * gói UDP đến (NAT, cùng máy); nguồn của người đã rời chỉ còn đệm rỗng nên không phát gì.
+   */
+  public void setPeers(List<InetSocketAddress> next) {
+    peers.retainAll(next);
+    for (InetSocketAddress a : next) if (!peers.contains(a)) peers.add(a);
   }
 
   public void setMuted(boolean muted) {
@@ -195,7 +223,7 @@ public final class VoiceCallManager implements AutoCloseable {
 
   // --------------------------------------------------------------------- loops
 
-  private void captureLoop(DatagramSocket s, Mic mic, InetAddress peer, int peerPort) {
+  private void captureLoop(DatagramSocket s, Mic mic) {
     byte[] pcm = new byte[FRAME_BYTES];
     byte[] pkt = new byte[HEADER_BYTES + FRAME_BYTES];
     long t0 = System.nanoTime();
@@ -210,11 +238,13 @@ public final class VoiceCallManager implements AutoCloseable {
         int thisSeq = seq++;
         if (muted) continue; // vẫn đọc micro để giữ nhịp 20 ms; seq nhảy cóc là bình thường
         ByteBuffer.wrap(pkt).putInt(MAGIC).putInt(thisSeq).putInt((int) ((System.nanoTime() - t0) / 1_000_000)).put(pcm, 0, FRAME_BYTES);
-        try {
-          s.send(new DatagramPacket(pkt, pkt.length, peer, peerPort));
-          sent.incrementAndGet();
-        } catch (IOException e) {
-          if (closed.get()) break; // Windows có thể báo lỗi tạm khi đối phương vừa đóng cổng: bỏ qua, không dừng cuộc gọi
+        for (InetSocketAddress peer : peers) {
+          try {
+            s.send(new DatagramPacket(pkt, pkt.length, peer));
+            sent.incrementAndGet();
+          } catch (IOException e) {
+            if (closed.get()) break; // Windows có thể báo lỗi tạm khi đối phương vừa đóng cổng: bỏ qua, không dừng cuộc gọi
+          }
         }
       }
     } catch (IOException e) {
@@ -227,8 +257,6 @@ public final class VoiceCallManager implements AutoCloseable {
   private void receiveLoop(DatagramSocket s) {
     byte[] buf = new byte[1500];
     DatagramPacket dp = new DatagramPacket(buf, buf.length);
-    boolean any = false;
-    int last = 0;
     // shortcut: không lọc theo IP nguồn (NAT/VPN có thể đổi địa chỉ), chỉ nhận gói đúng magic + seq mới; nâng cấp khi cần chống chèn âm thanh trong LAN
     while (!closed.get()) {
       try {
@@ -245,37 +273,53 @@ public final class VoiceCallManager implements AutoCloseable {
       ByteBuffer bb = ByteBuffer.wrap(buf, 0, dp.getLength());
       if (bb.getInt() != MAGIC) continue;
       int seq = bb.getInt();
-      if (any && seq - last <= 0) { // gói trễ / đảo / trùng
+      if (streams.size() > 32 && !streams.containsKey(dp.getSocketAddress())) continue; // chặn tràn bộ nhớ do gói rác từ nhiều nguồn
+      Stream st = streams.computeIfAbsent(dp.getSocketAddress(), k -> new Stream());
+      if (st.any && seq - st.last <= 0) { // gói trễ / đảo / trùng
         dropped.incrementAndGet();
         continue;
       }
-      any = true;
-      last = seq;
+      st.any = true;
+      st.last = seq;
       byte[] frame = new byte[FRAME_BYTES];
       System.arraycopy(buf, HEADER_BYTES, frame, 0, FRAME_BYTES);
-      jitter.addLast(frame);
-      while (jitter.size() > MAX_QUEUED_FRAMES) jitter.pollFirst(); // quá trễ: giữ độ trễ thấp bằng cách bỏ khung cũ
+      st.jitter.addLast(frame);
+      while (st.jitter.size() > MAX_QUEUED_FRAMES) st.jitter.pollFirst(); // quá trễ: giữ độ trễ thấp bằng cách bỏ khung cũ
       received.incrementAndGet();
     }
   }
 
+  /** Mỗi vòng lấy 1 khung từ mọi nguồn đã đủ đệm, cộng mẫu (cắt ngưỡng 16-bit) rồi phát; loa chặn ghi nên tự giữ nhịp 20 ms. */
   private void playLoop(Speaker spk) {
-    boolean primed = false;
+    int[] acc = new int[FRAME_BYTES / 2];
+    byte[] out = new byte[FRAME_BYTES];
     try {
       while (!closed.get()) {
-        if (!primed) {
-          if (jitter.size() >= JITTER_FRAMES) primed = true;
-          else {
-            Thread.sleep(5);
+        int mixed = 0;
+        java.util.Arrays.fill(acc, 0);
+        for (Stream st : streams.values()) {
+          if (!st.primed) {
+            if (st.jitter.size() >= JITTER_FRAMES) st.primed = true;
+            else continue;
+          }
+          byte[] f = st.jitter.pollFirst();
+          if (f == null) { // hụt gói: đợi đệm đầy lại rồi mới phát tiếp nguồn này
+            st.primed = false;
             continue;
           }
+          for (int i = 0; i < acc.length; i++) acc[i] += (short) ((f[2 * i] & 0xFF) | (f[2 * i + 1] << 8)); // PCM little-endian
+          mixed++;
         }
-        byte[] f = jitter.poll(60, TimeUnit.MILLISECONDS);
-        if (f == null) { // hụt gói: đợi đệm đầy lại rồi mới phát tiếp
-          primed = false;
+        if (mixed == 0) {
+          Thread.sleep(5);
           continue;
         }
-        spk.write(f, 0, FRAME_BYTES);
+        for (int i = 0; i < acc.length; i++) {
+          int v = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, acc[i]));
+          out[2 * i] = (byte) v;
+          out[2 * i + 1] = (byte) (v >> 8);
+        }
+        spk.write(out, 0, FRAME_BYTES);
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -309,7 +353,7 @@ public final class VoiceCallManager implements AutoCloseable {
         return;
       }
     }
-    jitter.clear();
+    streams.clear();
   }
 
   private static Thread thread(String name, Runnable r) {

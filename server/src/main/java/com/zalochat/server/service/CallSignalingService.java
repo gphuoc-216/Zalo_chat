@@ -64,11 +64,27 @@ public final class CallSignalingService implements AutoCloseable {
             return t;
           });
 
+  private volatile GroupCallService groupCalls;
+
   public CallSignalingService(ChatService chat, UserDAO userDao, GroupService groups, Map<Long, ClientSession> sessions) {
     this.chat = chat;
     this.userDao = userDao;
     this.groups = groups;
     this.sessions = sessions;
+  }
+
+  /** Người đang ở phòng gọi nhóm bị coi là bận với cuộc gọi 1-1. */
+  public void setGroupCalls(GroupCallService g) {
+    this.groupCalls = g;
+  }
+
+  public boolean inCall(long userId) {
+    return userCall.containsKey(userId);
+  }
+
+  private boolean inRoom(long userId) {
+    GroupCallService g = groupCalls;
+    return g != null && g.inRoom(userId);
   }
 
   /** CALL_INVITE → CALL_BUSY (người nhận offline/đang bận, hoặc mình đang gọi) hoặc CALL_INVITE {state:"RINGING"} + đẩy CALL_INCOMING. */
@@ -89,7 +105,7 @@ public final class CallSignalingService implements AutoCloseable {
 
     Call call;
     synchronized (this) {
-      if (userCall.containsKey(me) || userCall.containsKey(callee) || calls.containsKey(callId)) return busy(p, callId, "BUSY");
+      if (userCall.containsKey(me) || userCall.containsKey(callee) || calls.containsKey(callId) || inRoom(me) || inRoom(callee)) return busy(p, callId, "BUSY");
       call = new Call(callId, me, callee);
       calls.put(callId, call);
       userCall.put(me, callId);

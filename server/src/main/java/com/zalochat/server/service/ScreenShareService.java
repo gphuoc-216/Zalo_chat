@@ -16,7 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Chia sẻ màn hình 1 người trình chiếu / hội thoại. Báo hiệu (START/STOP/STATE) đi Port 5000; khung hình JPEG đi Port 5001
+ * Chia sẻ màn hình: mỗi hội thoại tối đa {@link #MAX_SHARERS} người phát cùng lúc (phòng họp), mỗi người chỉ phát ở 1 hội thoại. Báo hiệu (START/STOP/STATE) đi Port 5000; khung hình JPEG đi Port 5001
  * (OpCode 0x04 push / 0x05 subscribe) và được relay theo "latest-frame-wins": mỗi người xem có hàng đợi 2 khung, đầy thì bỏ khung cũ nhất.
  */
 public final class ScreenShareService {
@@ -78,7 +78,12 @@ public final class ScreenShareService {
   private final ChatService chat;
   private final GroupService groups;
   private final Map<Long, ClientSession> sessions;
-  private final Map<Long, Share> byConv = new ConcurrentHashMap<>();
+  /** Khóa phiên: (hội thoại, người phát). */
+  private record Key(long conv, long sharer) {}
+
+  public static final int MAX_SHARERS = 4;
+
+  private final Map<Key, Share> shares = new ConcurrentHashMap<>();
 
   public ScreenShareService(ChatService chat, GroupService groups, Map<Long, ClientSession> sessions) {
     this.chat = chat;
@@ -95,15 +100,15 @@ public final class ScreenShareService {
     String name = chat.profile(me).displayName();
     Share created = new Share(conv, me, name);
     synchronized (this) {
-      Share cur = byConv.get(conv);
-      if (cur != null) {
-        if (cur.sharerId == me) return statePacket(p.requestId(), cur); // idempotent
-        throw ChatService.err(ErrorCode.ERR_CHAT_002, cur.sharerName + " đang chia sẻ màn hình trong hội thoại này");
-      }
-      for (Share other : byConv.values()) {
+      Share cur = shares.get(new Key(conv, me));
+      if (cur != null) return statePacket(p.requestId(), cur); // idempotent
+      int inConv = 0;
+      for (Share other : shares.values()) {
         if (other.sharerId == me) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Bạn đang chia sẻ màn hình ở một hội thoại khác");
+        if (other.conversationId == conv) inConv++;
       }
-      byConv.put(conv, created);
+      if (inConv >= MAX_SHARERS) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Đã có " + MAX_SHARERS + " người đang chia sẻ màn hình trong hội thoại này");
+      shares.put(new Key(conv, me), created);
     }
     broadcast(members, me, created);
     return statePacket(p.requestId(), created);
@@ -111,9 +116,8 @@ public final class ScreenShareService {
 
   public Packet stop(ClientSession s, Packet p) {
     long conv = requireConv(p);
-    Share cur = byConv.get(conv);
+    Share cur = shares.get(new Key(conv, s.getUserId())); // chỉ dừng được phiên của chính mình
     if (cur == null) return Packet.of(p.requestId(), PacketType.SCREEN_SHARE_STATE, new State(conv, false, null, null)); // idempotent
-    if (cur.sharerId != s.getUserId()) throw ChatService.err(ErrorCode.ERR_CHAT_001, "Chỉ người đang chia sẻ mới dừng được");
     stopShare(cur);
     return Packet.of(p.requestId(), PacketType.SCREEN_SHARE_STATE, new State(conv, false, null, null));
   }
@@ -123,15 +127,15 @@ public final class ScreenShareService {
     long uid = closed.getUserId();
     ClientSession current = sessions.get(uid);
     if (current != null && current != closed) return;
-    for (Share sh : byConv.values()) if (sh.sharerId == uid) stopShare(sh);
+    for (Share sh : shares.values()) if (sh.sharerId == uid) stopShare(sh);
   }
 
   // ---------------------------------------------- Port 5001 (khung hình, do BinaryMediaServer gọi)
 
   /** Người phát mở kênh đẩy khung hình. @throws AuthException ERR_CHAT_001 nếu không phải người đang phát; ERR_CHAT_002 nếu đã có kênh đẩy. */
   public Share attachPusher(long userId, long conv) {
-    Share sh = byConv.get(conv);
-    if (sh == null || sh.sharerId != userId) throw ChatService.err(ErrorCode.ERR_CHAT_001, "Bạn không phải người đang chia sẻ màn hình của hội thoại này");
+    Share sh = shares.get(new Key(conv, userId));
+    if (sh == null) throw ChatService.err(ErrorCode.ERR_CHAT_001, "Bạn không phải người đang chia sẻ màn hình của hội thoại này");
     synchronized (sh) {
       if (sh.pusherAttached) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Đã có kênh đẩy khung hình");
       sh.pusherAttached = true;
@@ -148,29 +152,36 @@ public final class ScreenShareService {
     stopShare(sh);
   }
 
-  /** @throws AuthException ERR_CHAT_001 không phải thành viên; ERR_CHAT_003 hội thoại không có ai chia sẻ. */
-  public Subscriber subscribe(long userId, long conv) {
+  /**
+   * Xem màn hình của {@code sharerId} (null = người phát bất kỳ trong hội thoại, tương thích client cũ).
+   * @throws AuthException ERR_CHAT_001 không phải thành viên; ERR_CHAT_003 người đó không chia sẻ.
+   */
+  public Share subscribeTarget(long userId, long conv, Long sharerId) {
     requireMember(conv, userId);
-    Share sh = byConv.get(conv);
-    if (sh == null) throw ChatService.err(ErrorCode.ERR_CHAT_003, "Hiện không có ai chia sẻ màn hình trong hội thoại này");
+    Share sh = sharerId != null ? shares.get(new Key(conv, sharerId))
+        : shares.values().stream().filter(x -> x.conversationId == conv).findFirst().orElse(null);
+    if (sh == null) throw ChatService.err(ErrorCode.ERR_CHAT_003, "Hiện không có ai chia sẻ màn hình này");
+    return sh;
+  }
+
+  public Subscriber subscribe(Share sh) {
     Subscriber sub = new Subscriber();
     sh.subscribers.add(sub);
-    if (byConv.get(conv) != sh) { // phiên vừa dừng đúng lúc đăng ký
+    if (shares.get(new Key(sh.conversationId, sh.sharerId)) != sh) { // phiên vừa dừng đúng lúc đăng ký
       sh.subscribers.remove(sub);
       throw ChatService.err(ErrorCode.ERR_CHAT_003, "Phiên chia sẻ vừa kết thúc");
     }
     return sub;
   }
 
-  public void unsubscribe(long conv, Subscriber sub) {
-    Share sh = byConv.get(conv);
-    if (sh != null) sh.subscribers.remove(sub);
+  public void unsubscribe(Share sh, Subscriber sub) {
+    sh.subscribers.remove(sub);
   }
 
   // --------------------------------------------------------------------- helpers
 
   private void stopShare(Share sh) {
-    if (!byConv.remove(sh.conversationId, sh)) return;
+    if (!shares.remove(new Key(sh.conversationId, sh.sharerId), sh)) return;
     for (Subscriber sub : sh.subscribers) sub.close();
     Closeable c = sh.pusherConnection;
     if (c != null) {

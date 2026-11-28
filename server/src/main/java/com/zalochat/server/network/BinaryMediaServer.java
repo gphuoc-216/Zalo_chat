@@ -123,9 +123,11 @@ public final class BinaryMediaServer implements AutoCloseable {
               handedOver = true;
               screenExecutor.execute(() -> pushLoop(sock, in, out, screen, share));
             } else {
-              ScreenShareService.Subscriber sub = screen.subscribe(uid, conv);
+              JsonNode sharer = h.json().path("sharerId");
+              ScreenShareService.Share share = screen.subscribeTarget(uid, conv, sharer.canConvertToLong() ? sharer.asLong() : null);
+              ScreenShareService.Subscriber sub = screen.subscribe(share);
               handedOver = true;
-              screenExecutor.execute(() -> subscribeLoop(sock, out, screen, conv, sub));
+              screenExecutor.execute(() -> subscribeLoop(sock, out, screen, share, sub));
             }
           }
         }
@@ -175,7 +177,7 @@ public final class BinaryMediaServer implements AutoCloseable {
   }
 
   /** Người xem: trả {"status":"OK"} rồi ghi từng khung mới nhất; phiên kết thúc → ghi độ dài 0 và đóng. */
-  private void subscribeLoop(SSLSocket sock, OutputStream out, ScreenShareService screen, long conv, ScreenShareService.Subscriber sub) {
+  private void subscribeLoop(SSLSocket sock, OutputStream out, ScreenShareService screen, ScreenShareService.Share share, ScreenShareService.Subscriber sub) {
     try {
       sock.setSoTimeout(0);
       writeLine(out, JsonUtil.MAPPER.createObjectNode().put("status", "OK"));
@@ -197,7 +199,7 @@ public final class BinaryMediaServer implements AutoCloseable {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } finally {
-      screen.unsubscribe(conv, sub);
+      screen.unsubscribe(share, sub);
       closeQuietly(sock);
     }
   }

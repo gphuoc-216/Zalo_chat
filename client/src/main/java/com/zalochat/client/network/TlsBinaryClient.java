@@ -280,24 +280,30 @@ public final class TlsBinaryClient {
 
   /** Người trình chiếu (đã SCREEN_SHARE_START trên Port 5000) mở kênh đẩy. @throws ClientMediaException khi server từ chối (vd. ERR_CHAT_001). */
   public ScreenPush openScreenPush(long conversationId) throws IOException {
-    return new ScreenPush(openScreen(OpCode.SCREEN_FRAME_PUSH, conversationId, 30_000).socket());
+    return new ScreenPush(openScreen(OpCode.SCREEN_FRAME_PUSH, conversationId, null, 30_000).socket());
   }
 
   /** Thành viên hội thoại mở kênh xem. @throws ClientMediaException ERR_CHAT_001 (không phải thành viên) / ERR_CHAT_003 (không ai đang chia sẻ). */
   public ScreenSubscription openScreenSubscribe(long conversationId) throws IOException {
-    OpenedScreen o = openScreen(OpCode.SCREEN_FRAME_SUBSCRIBE, conversationId, 0);
+    return openScreenSubscribe(conversationId, null);
+  }
+
+  /** Xem màn hình của đúng {@code sharerId} (hội thoại có nhiều người cùng chia sẻ); null = người phát bất kỳ. */
+  public ScreenSubscription openScreenSubscribe(long conversationId, Long sharerId) throws IOException {
+    OpenedScreen o = openScreen(OpCode.SCREEN_FRAME_SUBSCRIBE, conversationId, sharerId, 0);
     return new ScreenSubscription(o.socket(), o.in());
   }
 
   private record OpenedScreen(SSLSocket socket, InputStream in) {}
 
-  private OpenedScreen openScreen(OpCode op, long conversationId, int soTimeoutMs) throws IOException {
+  private OpenedScreen openScreen(OpCode op, long conversationId, Long sharerId, int soTimeoutMs) throws IOException {
     for (int attempt = 0; ; attempt++) {
       SSLSocket s = connect();
       try {
         Map<String, Object> h = new LinkedHashMap<>();
         h.put("transferToken", token(attempt > 0));
         h.put("conversationId", conversationId);
+        if (sharerId != null) h.put("sharerId", sharerId);
         new BinaryHeader(op, JsonUtil.toTree(h)).writeTo(s.getOutputStream());
         InputStream in = new BufferedInputStream(s.getInputStream(), CHUNK);
         JsonNode r = readLine(in);

@@ -14,6 +14,13 @@
 
 ## [Unreleased]
 
+### 2026-11-28 — Phòng họp: gọi nhóm + nhiều người chia sẻ màn hình cùng lúc
+- **Gọi thoại nhóm** (PacketType mới `GROUP_CALL_JOIN` / `GROUP_CALL_LEAVE` / `GROUP_CALL_STATE`): `server/.../service/GroupCallService.java` (phòng theo hội thoại, tối đa 8 người, tự rời khi mất kết nối, chặn chéo với gọi 1-1); âm thanh UDP mesh, không qua Server. **Chưa ghi vào API-CONTRACTS.md** (chờ đồng ý sửa docs).
+- `VoiceCallManager`: gửi tới nhiều người, jitter buffer riêng từng nguồn, trộn PCM khi phát; API 1-1 cũ giữ nguyên.
+- **Chia sẻ màn hình nhiều người**: `ScreenShareService` cho tối đa 4 người phát / hội thoại; `0x05 SUBSCRIBE` nhận thêm `sharerId` (tùy chọn); client mở nhiều cửa sổ xem cùng lúc, đang họp thì tự mở màn hình người vừa chia sẻ.
+- UI: nút gọi ở hội thoại nhóm mở **phòng họp** (`GroupCallDialog`: người tham gia, đồng hồ, Tắt mic, Chia sẻ / Xem màn hình, Rời); thanh "N người đang trong cuộc gọi nhóm [Tham gia]"; banner chia sẻ liệt kê mọi người đang phát.
+- Test: `CallAndScreenShareIntegrationTest` +2 (nhiều người phát + xem theo `sharerId`; phòng gọi 3 người nghe trộn tiếng, bận với 1-1, rời / mất kết nối). `mvn test` 78/78 PASS (shared 11 · client 12 · server 55, 0 Skipped).
+
 ### 2026-11-28 — Client chạy được trên máy khác qua Radmin VPN
 - Thêm Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/`, Maven 3.9.9) — máy Client chỉ cần JDK 17.
 - `scripts/run-client.ps1`: bỏ qua `load-env.ps1` nếu không có, tự dò JDK 17, mặc định `-ServerHost 26.50.180.65` (IP Radmin của máy Server).

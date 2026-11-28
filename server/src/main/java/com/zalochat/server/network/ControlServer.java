@@ -9,6 +9,7 @@ import com.zalochat.server.dao.UserDAO;
 import com.zalochat.server.service.AuthService;
 import com.zalochat.server.service.AuthService.AuthException;
 import com.zalochat.server.service.CallSignalingService;
+import com.zalochat.server.service.GroupCallService;
 import com.zalochat.server.service.ChatService;
 import com.zalochat.server.service.FriendService;
 import com.zalochat.server.service.GroupService;
@@ -57,6 +58,7 @@ public final class ControlServer implements AutoCloseable {
   private final FriendService friends;
   private final CallSignalingService calls;
   private final ScreenShareService screens;
+  private final GroupCallService groupCalls;
   private final MediaService media; // null = máy chủ không bật media (MEDIA_INIT_UPLOAD bị từ chối)
   private final ExecutorService clientPool =
       Executors.newCachedThreadPool(
@@ -108,6 +110,9 @@ public final class ControlServer implements AutoCloseable {
     this.friends = new FriendService(pool, userDao, chat, activeSessions);
     this.calls = new CallSignalingService(chat, userDao, groups, activeSessions);
     this.screens = new ScreenShareService(chat, groups, activeSessions);
+    this.groupCalls = new GroupCallService(chat, groups, activeSessions);
+    groupCalls.setCalls(calls);
+    calls.setGroupCalls(groupCalls);
     if (media != null) media.setScreenShare(screens); // kênh Port 5001 dùng chung phiên chia sẻ
   }
 
@@ -163,6 +168,7 @@ public final class ControlServer implements AutoCloseable {
         if (session.getUserId() != 0) {
           calls.onDisconnect(session); // kết thúc cuộc gọi / dừng chia sẻ màn hình, báo cho đối phương
           screens.onDisconnect(session);
+          groupCalls.onDisconnect(session);
         }
         auth.onSessionClosed(session);
       });
@@ -233,6 +239,8 @@ public final class ControlServer implements AutoCloseable {
         case CALL_END -> reply = calls.end(s, p);
         case SCREEN_SHARE_START -> reply = screens.start(s, p);
         case SCREEN_SHARE_STOP -> reply = screens.stop(s, p);
+        case GROUP_CALL_JOIN -> reply = groupCalls.join(s, p);
+        case GROUP_CALL_LEAVE -> reply = groupCalls.leave(s, p);
         case P2P_MSG_SEND -> reply = chat.sendP2p(s, p);
         case MSG_REACTION_TOGGLE -> reply = chat.toggleReaction(s, p);
         case CONV_LIST_FETCH -> reply = chat.convList(s, p);
