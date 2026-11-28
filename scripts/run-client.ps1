@@ -35,6 +35,8 @@ $env:CHAT_HOST = $ServerHost
 Write-Host "JAVA_HOME = $env:JAVA_HOME | server = $ServerHost"
 
 Set-Location $root
-.\mvnw.cmd -q -DskipTests install
+# Use an installed Maven when there is one (no download); otherwise mvnw.cmd fetches it once.
+$mvn = if (Get-Command mvn -ErrorAction SilentlyContinue) { 'mvn' } else { '.\mvnw.cmd' }
+& $mvn -q -DskipTests install
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-.\mvnw.cmd -pl client javafx:run
+& $mvn -pl client javafx:run
