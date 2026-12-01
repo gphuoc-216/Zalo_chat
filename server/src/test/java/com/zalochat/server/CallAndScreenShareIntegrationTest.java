@@ -539,4 +539,27 @@ class CallAndScreenShareIntegrationTest extends ChatTestBase {
     }
     return out;
   }
+
+  @Test
+  void videoCall_jpegFramesTravelOverSameUdpSocketAsVoice() throws Exception {
+    FakeDevices da = new FakeDevices(0x0A), db = new FakeDevices(0x0B);
+    List<String> errors = Collections.synchronizedList(new ArrayList<>());
+    try (VoiceCallManager ma = new VoiceCallManager(da, errors::add); VoiceCallManager mb = new VoiceCallManager(db, errors::add)) {
+      int pa = ma.open(), pb = mb.open();
+      LinkedBlockingQueue<byte[]> gotB = new LinkedBlockingQueue<>();
+      mb.setVideoListener(gotB::add);
+      assertTrue(ma.start("127.0.0.1", pb));
+      assertTrue(mb.start("127.0.0.1", pa));
+      byte[] frame = ScreenShareManager.encodeJpeg(screen(320, 240, 90), 320, 0.55f);
+      assertTrue(frame.length < 60_000, "khung camera vừa 1 datagram UDP");
+      byte[] got = null;
+      for (int i = 0; i < 20 && got == null; i++) { // UDP có thể rớt gói: gửi lại vài lần
+        ma.sendVideo(frame);
+        got = gotB.poll(200, TimeUnit.MILLISECONDS);
+      }
+      assertArrayEquals(frame, got, "B nhận đúng từng byte khung hình của A");
+      waitUntil(() -> !db.played.isEmpty(), "tiếng vẫn chạy song song với hình");
+    }
+    assertTrue(errors.isEmpty(), errors.toString());
+  }
 }

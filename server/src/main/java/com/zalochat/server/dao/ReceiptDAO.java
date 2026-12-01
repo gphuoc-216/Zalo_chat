@@ -67,6 +67,7 @@ public final class ReceiptDAO {
   /** SENT → DELIVERED. @return true nếu có dòng được cập nhật (gói DELIVERED đến muộn sau READ thì trả false, không lùi trạng thái). */
   public boolean markDelivered(Connection c, long messageId, long userId, long now) throws SQLException {
     try (PreparedStatement ps =
+        // [ÔN TẬP] Chỉ đổi khi đang SENT -> trạng thái chỉ TIẾN, gói đến trễ không làm lùi
         c.prepareStatement("UPDATE message_receipts SET state = 'DELIVERED', updated_at = ? WHERE message_id = ? AND user_id = ? AND state = 'SENT'")) {
       ps.setLong(1, now);
       ps.setLong(2, messageId);

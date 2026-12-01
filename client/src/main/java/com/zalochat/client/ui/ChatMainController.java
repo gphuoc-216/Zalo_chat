@@ -854,6 +854,7 @@ public final class ChatMainController {
 
   /** Gọi khi rời màn hình chat (đăng xuất, bị đá, thoát app): đóng mọi socket UDP LAN, dừng ghi âm. Idempotent. */
   public void dispose() {
+    media.stopVideo(); // đăng xuất / đóng app: giải phóng trình phát video
     calls.shutdown();
     groupCalls.shutdown();
     shares.shutdown();
@@ -1115,6 +1116,7 @@ public final class ChatMainController {
   // ---------------------------------------------------------- open / history
 
   private void openConv(Conv c) {
+    media.stopVideo(); // đổi hội thoại: dừng video đang phát trong bong bóng
     stopTyping();
     if (recording) stopRecording(false);
     current = c;
@@ -1137,6 +1139,7 @@ public final class ChatMainController {
   }
 
   private void closeChat(String why) {
+    media.stopVideo();
     current = null;
     msgs.clear();
     renderMessages(false, false);
@@ -1594,12 +1597,14 @@ public final class ChatMainController {
     switch (p.type()) {
       case P2P_MSG_RECEIVE, GROUP_MSG_RECEIVE -> {
         Msg m = Msg.from(n);
+        // [ÔN TẬP] Nhận được tin -> báo ngay "đã nhận" cho người gửi
         app.fire(PacketType.MSG_DELIVERED_ACK, Map.of("conversationId", m.convId, "messageId", m.id)); // đã nhận → báo người gửi
         onIncoming(m);
       }
       case MSG_STATE_UPDATED -> applyState(n);
       case PRESENCE_UPDATE -> {
         long uid = n.get("userId").asLong();
+        // [ÔN TẬP] PRESENCE_UPDATE: cập nhật chấm xanh Online/Offline
         online.put(uid, "ONLINE".equals(n.get("status").asText()));
         lastSeen.put(uid, n.path("lastSeenAt").asLong());
         convList.refresh();
@@ -1899,6 +1904,7 @@ public final class ChatMainController {
   /** Gửi MSG_READ_RECEIPT khi đang mở đúng hội thoại, cửa sổ đang focus và có tin mới của người khác chưa báo. */
   private void markReadIfVisible() {
     Conv c = current;
+    // [ÔN TẬP] Chỉ báo "đã xem" khi mở đúng hội thoại + cửa sổ đang focus + đang ở cuối
     if (c == null || c.id == 0 || !windowFocused || !viewingLatest) return;
     long last = 0;
     for (Msg m : msgs) if (m.senderId != me.userId() && m.id < Long.MAX_VALUE / 2) last = Math.max(last, m.id);
@@ -1908,6 +1914,7 @@ public final class ChatMainController {
       convList.refresh();
       updateBadges();
     }
+    // [ÔN TẬP] Đã báo rồi thì thôi (không spam)
     if (lastReadSent.getOrDefault(c.id, 0L) >= last) return;
     lastReadSent.put(c.id, last);
     app.fire(PacketType.MSG_READ_RECEIPT, Map.of("conversationId", c.id, "lastReadMessageId", last));
@@ -1919,6 +1926,7 @@ public final class ChatMainController {
     String state = n.get("state").asText();
     boolean changed = false;
     for (Msg m : msgs) {
+      // [ÔN TẬP] Chỉ nâng trạng thái, không bao giờ hạ
       if (m.senderId == me.userId() && m.id <= upTo && rank(state) > rank(m.state)) { // chỉ tiến, không lùi
         m.state = state;
         changed = true;
@@ -1932,6 +1940,7 @@ public final class ChatMainController {
     Conv c = current;
     if (c == null || c.id == 0 || text == null || text.isEmpty()) return;
     long now = System.currentTimeMillis();
+    // [ÔN TẬP] Gửi TYPING_START tối đa 1 lần / 3 s
     if (typingConvId != c.id || now - lastTypingSentMs >= 3_000) {
       lastTypingSentMs = now;
       typingConvId = c.id;
@@ -1959,6 +1968,7 @@ public final class ChatMainController {
     typing.computeIfAbsent(convId, k -> new LinkedHashMap<>()).put(uid, n.path("displayName").asText("?"));
     typingTimers
         .computeIfAbsent(convId + ":" + uid, k -> {
+          // [ÔN TẬP] Mất gói STOP vẫn tự ẩn "đang soạn tin" sau 5 s
           PauseTransition t = new PauseTransition(Duration.seconds(5)); // không nhận thêm START trong 5s → tự ẩn
           t.setOnFinished(e -> clearTyping(convId, uid));
           return t;

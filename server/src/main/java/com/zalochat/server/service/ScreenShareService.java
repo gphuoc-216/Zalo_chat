@@ -27,6 +27,7 @@ public final class ScreenShareService {
   /** Người xem: hàng đợi tối đa 2 khung; người xem chậm không bao giờ làm chậm người phát hay người xem khác. */
   public static final class Subscriber implements Closeable {
     public static final byte[] END = new byte[0];
+    // [ÔN TẬP] Mỗi người xem chỉ giữ tối đa 2 khung
     static final int CAPACITY = 2;
 
     private final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(CAPACITY);
@@ -35,11 +36,13 @@ public final class ScreenShareService {
     /** Thêm khung mới nhất; nếu đầy thì bỏ khung cũ nhất. */
     public void offer(byte[] frame) {
       if (closed) return;
+      // [ÔN TẬP] Đầy -> bỏ khung CŨ NHẤT rồi thêm khung mới (latest-frame-wins); người phát không bao giờ phải chờ
       while (!queue.offer(frame)) queue.poll();
     }
 
     /** @return khung kế tiếp, {@link #END} khi phiên kết thúc, null nếu hết {@code timeoutMs} mà chưa có gì. */
     public byte[] next(long timeoutMs) throws InterruptedException {
+      // [ÔN TẬP] Người xem lấy khung, chờ tối đa timeoutMs
       return queue.poll(timeoutMs, TimeUnit.MILLISECONDS);
     }
 
@@ -47,6 +50,7 @@ public final class ScreenShareService {
     public void close() {
       closed = true;
       queue.clear();
+      // [ÔN TẬP] Đóng: đẩy dấu END để luồng gửi biết phiên đã hết
       queue.offer(END);
     }
 
@@ -81,6 +85,7 @@ public final class ScreenShareService {
   /** Khóa phiên: (hội thoại, người phát). */
   private record Key(long conv, long sharer) {}
 
+  // [ÔN TẬP] Tối đa 4 người cùng chia sẻ trong 1 hội thoại
   public static final int MAX_SHARERS = 4;
 
   private final Map<Key, Share> shares = new ConcurrentHashMap<>();
@@ -101,15 +106,19 @@ public final class ScreenShareService {
     Share created = new Share(conv, me, name);
     synchronized (this) {
       Share cur = shares.get(new Key(conv, me));
+      // [ÔN TẬP] Bấm 2 lần không tạo 2 phiên
       if (cur != null) return statePacket(p.requestId(), cur); // idempotent
       int inConv = 0;
       for (Share other : shares.values()) {
+        // [ÔN TẬP] Mỗi người chỉ chia sẻ ở 1 hội thoại
         if (other.sharerId == me) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Bạn đang chia sẻ màn hình ở một hội thoại khác");
         if (other.conversationId == conv) inConv++;
       }
       if (inConv >= MAX_SHARERS) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Đã có " + MAX_SHARERS + " người đang chia sẻ màn hình trong hội thoại này");
+      // [ÔN TẬP] Ghi nhận phiên mới
       shares.put(new Key(conv, me), created);
     }
+    // [ÔN TẬP] Báo thành viên khác: SCREEN_SHARE_STATE{sharing:true}
     broadcast(members, me, created);
     return statePacket(p.requestId(), created);
   }
@@ -137,6 +146,7 @@ public final class ScreenShareService {
     Share sh = shares.get(new Key(conv, userId));
     if (sh == null) throw ChatService.err(ErrorCode.ERR_CHAT_001, "Bạn không phải người đang chia sẻ màn hình của hội thoại này");
     synchronized (sh) {
+      // [ÔN TẬP] Mỗi phiên chỉ được 1 kênh đẩy khung
       if (sh.pusherAttached) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Đã có kênh đẩy khung hình");
       sh.pusherAttached = true;
     }
@@ -144,6 +154,7 @@ public final class ScreenShareService {
   }
 
   public void relay(Share sh, byte[] frame) {
+    // [ÔN TẬP] Phát lại khung cho từng người xem (không chặn)
     for (Subscriber sub : sh.subscribers) sub.offer(frame);
   }
 
@@ -167,6 +178,7 @@ public final class ScreenShareService {
   public Subscriber subscribe(Share sh) {
     Subscriber sub = new Subscriber();
     sh.subscribers.add(sub);
+    // [ÔN TẬP] Kiểm lại: phiên có vừa dừng đúng lúc đăng ký không
     if (shares.get(new Key(sh.conversationId, sh.sharerId)) != sh) { // phiên vừa dừng đúng lúc đăng ký
       sh.subscribers.remove(sub);
       throw ChatService.err(ErrorCode.ERR_CHAT_003, "Phiên chia sẻ vừa kết thúc");
@@ -181,7 +193,9 @@ public final class ScreenShareService {
   // --------------------------------------------------------------------- helpers
 
   private void stopShare(Share sh) {
+    // [ÔN TẬP] Chỉ dừng 1 lần
     if (!shares.remove(new Key(sh.conversationId, sh.sharerId), sh)) return;
+    // [ÔN TẬP] Báo mọi người xem: hết phiên
     for (Subscriber sub : sh.subscribers) sub.close();
     Closeable c = sh.pusherConnection;
     if (c != null) {
@@ -191,6 +205,7 @@ public final class ScreenShareService {
         // đang đóng; không còn việc gì để làm
       }
     }
+    // [ÔN TẬP] Báo cả hội thoại: sharing:false
     State off = new State(sh.conversationId, false, sh.sharerId, sh.sharerName);
     Packet pkt = Packet.of(null, PacketType.SCREEN_SHARE_STATE, off);
     for (long id : groups.members(sh.conversationId)) {

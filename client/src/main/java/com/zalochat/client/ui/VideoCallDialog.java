@@ -1,6 +1,11 @@
 package com.zalochat.client.ui;
 
+import java.io.ByteArrayInputStream;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import javafx.application.Platform;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.geometry.Insets;
@@ -44,6 +49,13 @@ public final class VideoCallDialog implements CallDialog {
   private final Canvas localCanvas = new Canvas(160, 120);
   private final Label localCamOffLabel = new Label("Camera đã tắt");
   private final StackPane pipBox = new StackPane();
+  // Hình camera THẬT (JPEG từ CameraCapture / UDP) đè lên khung vẽ; chưa có hình thì khung vẽ avatar hiện ra
+  private final ImageView remoteView = new ImageView();
+  private final ImageView localView = new ImageView();
+  private final AtomicReference<byte[]> pendingRemote = new AtomicReference<>();
+  private final AtomicReference<byte[]> pendingLocal = new AtomicReference<>();
+  private volatile long lastRemoteNanos;
+  private Consumer<Boolean> onCamera = off -> { };
 
   private final String peerName;
   private final long peerKey;
@@ -69,7 +81,10 @@ public final class VideoCallDialog implements CallDialog {
     this.actions = actions;
     this.incomingPending = incoming;
 
-    StackPane remoteLayer = new StackPane(remoteCanvas);
+    remoteView.setPreserveRatio(true);
+    StackPane remoteLayer = new StackPane(remoteCanvas, remoteView);
+    remoteView.fitWidthProperty().bind(remoteLayer.widthProperty());
+    remoteView.fitHeightProperty().bind(remoteLayer.heightProperty());
     remoteLayer.setMinSize(320, 240);
     remoteCanvas.widthProperty().bind(remoteLayer.widthProperty());
     remoteCanvas.heightProperty().bind(remoteLayer.heightProperty());
@@ -95,7 +110,10 @@ public final class VideoCallDialog implements CallDialog {
     StackPane.setAlignment(pipSelfTag, Pos.BOTTOM_LEFT);
     StackPane.setMargin(pipSelfTag, new Insets(0, 0, 6, 8));
 
-    pipBox.getChildren().addAll(localCanvas, localCamOffLabel, pipSelfTag);
+    localView.setFitWidth(160);
+    localView.setFitHeight(120);
+    localView.setPreserveRatio(false);
+    pipBox.getChildren().addAll(localCanvas, localView, localCamOffLabel, pipSelfTag);
     pipBox.getStyleClass().add("video-pip");
     pipBox.setMinSize(160, 120);
     pipBox.setPrefSize(160, 120);
@@ -198,6 +216,8 @@ public final class VideoCallDialog implements CallDialog {
       camBtn.setTooltip(new Tooltip(cameraOff ? "Bật camera" : "Tắt camera"));
       setOffStyle(camBtn, cameraOff);
       localCamOffLabel.setVisible(cameraOff);
+      if (cameraOff) localView.setImage(null);
+      onCamera.accept(cameraOff);
       drawFrames();
     });
 
@@ -239,6 +259,32 @@ public final class VideoCallDialog implements CallDialog {
     stage.hide();
   }
 
+  /** Nút Tắt/Bật camera: true = tắt (CallController dừng gửi khung). */
+  public void setOnCamera(Consumer<Boolean> onCamera) {
+    this.onCamera = onCamera;
+  }
+
+  /** Khung camera của đối phương (luồng bất kỳ). Chỉ giữ khung mới nhất chờ vẽ. */
+  public void offerRemoteFrame(byte[] jpeg) {
+    lastRemoteNanos = System.nanoTime();
+    if (pendingRemote.getAndSet(jpeg) == null) Platform.runLater(() -> decode(pendingRemote, remoteView));
+  }
+
+  /** Khung camera của chính mình cho ô PiP (luồng bất kỳ). */
+  public void offerLocalFrame(byte[] jpeg) {
+    if (pendingLocal.getAndSet(jpeg) == null) Platform.runLater(() -> {
+      if (!cameraOff) decode(pendingLocal, localView);
+      else pendingLocal.set(null);
+    });
+  }
+
+  private static void decode(AtomicReference<byte[]> pending, ImageView view) {
+    byte[] f = pending.getAndSet(null);
+    if (f == null) return;
+    Image img = new Image(new ByteArrayInputStream(f));
+    if (!img.isError()) view.setImage(img);
+  }
+
   /** Cho phép test kiểm tra trạng thái camera đã bật/tắt. */
   public boolean isCameraOff() {
     return cameraOff;
@@ -247,6 +293,7 @@ public final class VideoCallDialog implements CallDialog {
   private void startVideoLoop() {
     videoLoop = new Timeline(new KeyFrame(Duration.millis(66), e -> {
       frameTick++;
+      if (remoteView.getImage() != null && System.nanoTime() - lastRemoteNanos > 1_500_000_000L) remoteView.setImage(null); // bên kia tắt camera / mất hình
       drawFrames();
     }));
     videoLoop.setCycleCount(Timeline.INDEFINITE);

@@ -14,6 +14,18 @@
 
 ## [Unreleased]
 
+### 2026-12-01 — Video Call có hình camera thật
+- Thêm dependency `com.github.sarxos:webcam-capture:0.3.12` (client) — JDK/JavaFX không có API webcam.
+- `client/media/CameraCapture`: webcam 320x240, ~10 FPS, nén JPEG q0.55 (dùng lại `ScreenShareManager.encodeJpeg`); không có camera → báo lỗi, cuộc gọi vẫn còn tiếng.
+- `VoiceCallManager`: gói hình `[ "ZVID" | JPEG ]` (≤ 60 000 byte) đi UDP P2P trên CÙNG cổng với tiếng (`sendVideo`, `setVideoListener`); Server không đổi.
+- `VideoCallDialog`: hình đối phương / ô PiP của mình là `ImageView` thật đè lên khung vẽ avatar (mất hình > 1,5 s thì quay về avatar); nút Tắt camera dừng gửi khung. `CallController` bật camera khi cuộc gọi video đã kết nối, tắt khi kết thúc.
+- Test: `CallAndScreenShareIntegrationTest.videoCall_jpegFramesTravelOverSameUdpSocketAsVoice` (9/9 PASS); client 12/12 PASS. Thử thực tế với webcam laptop: ra khung JPEG, đóng camera đúng.
+
+### 2026-12-01 — Viền cho mọi icon + phát video ngay trong bong bóng chat
+- `zalochat.css`: `.tool-btn` (mọi icon ở header, cột danh sách, thanh soạn tin) có khung viền bo góc 8px giống `.call-header-btn`; bỏ bo tròn 999 của `.round-btn` / `.composer-btn` cho đồng bộ.
+- Video: bấm thẻ video → tải về cache rồi **phát ngay trong bong bóng** (`VideoPlayerHelper.inline`: khung 300px 16:9, Phát/Dừng, tua, thời gian, nút phóng to mở cửa sổ phát lớn). Một lúc chỉ 1 video; đổi hội thoại / đăng xuất thì dừng và giải phóng `MediaPlayer` (`MediaBubbles.stopVideo`). Codec không hỗ trợ → mở cửa sổ phát cũ (có nút mở bằng trình phát hệ điều hành).
+- Client test 12/12 PASS.
+
 ### 2026-11-30 — Nâng cấp giao diện Zalo PC, Video Call in-app, Sender Info & PDF
 - **Báo hiệu Video Call (`server`)**: `CallSignalingService` thêm cờ `Boolean video` vào `InviteReq` và `boolean video` vào `Incoming` (đẩy qua `CALL_INCOMING`).
 - **Video Call in-app (`client`)**: thêm `CallDialog` và `VideoCallDialog` (JavaFX `Stage` nền tối `#18191A`, khung video đối phương + Camera Stream Engine, PiP 160x120 góc trên phải, thanh điều khiển nổi Tắt/Bật Micro, Tắt/Bật Camera, Kết thúc, đồng hồ `00:00`); `Icons` thêm `VIDEO_OFF`, `CALL_END`; `CallController` hỗ trợ `startCall(..., isVideo)` và mở `VideoCallDialog` khi `CALL_INCOMING` có `video=true`.

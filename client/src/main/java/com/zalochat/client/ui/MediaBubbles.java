@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import javafx.application.Platform;
+import javafx.scene.media.Media;
+import javafx.scene.media.MediaPlayer;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.DoubleProperty;
@@ -306,7 +308,84 @@ final class MediaBubbles {
 
   // -------------------------------------------------------------------------- VIDEO
 
+  // Video đang phát NGAY TRONG bong bóng: chỉ 1 video tại một thời điểm (như Zalo PC).
+  private String inlineId;
+  private MediaPlayer inlinePlayer;
+  private Path inlineFile;
+  private Runnable inlineRestore; // đưa bong bóng đang phát về dạng thẻ khi chuyển sang video khác
+
+  /** Dừng + giải phóng video đang phát trong bong bóng (đổi hội thoại, đăng xuất). Idempotent. */
+  void stopVideo() {
+    MediaPlayer p = inlinePlayer;
+    Runnable r = inlineRestore;
+    inlinePlayer = null;
+    inlineId = null;
+    inlineFile = null;
+    inlineRestore = null;
+    if (p != null) {
+      p.stop();
+      p.dispose(); // bắt buộc giải phóng tài nguyên native
+    }
+    if (r != null) r.run();
+  }
+
   private Node video(Item it) {
+    VBox box = new VBox();
+    if (it.id().equals(inlineId) && inlinePlayer != null) { // danh sách tin vừa vẽ lại: giữ video đang phát
+      Runnable restore = () -> videoCard(box, it);
+      inlineRestore = restore;
+      showPlayer(box, it);
+      return box;
+    }
+    videoCard(box, it);
+    return box;
+  }
+
+  private void showPlayer(VBox box, Item it) {
+    box.getStyleClass().clear(); // bỏ kiểu "thẻ" để khung video sát mép
+    box.setCursor(Cursor.DEFAULT);
+    box.setSpacing(0);
+    box.setPrefSize(Region.USE_COMPUTED_SIZE, Region.USE_COMPUTED_SIZE);
+    box.getChildren().setAll(inlinePlayerView(it));
+  }
+
+  private Node inlinePlayerView(Item it) {
+    MediaPlayer p = inlinePlayer;
+    Path f = inlineFile;
+    return VideoPlayerHelper.inline(p, 300, () -> {
+      p.pause();
+      VideoPlayerHelper.open(owner.get(), f, it.name()); // phóng to: cửa sổ phát lớn
+    });
+  }
+
+  /** Phát video ngay trong bong bóng {@code box}; định dạng không hỗ trợ thì mở cửa sổ phát (có nút mở bằng trình phát hệ điều hành). */
+  private void playInline(VBox box, Item it, Path f) {
+    stopVideo(); // dừng video khác đang phát (và trả bong bóng đó về dạng thẻ)
+    MediaPlayer p;
+    try {
+      p = new MediaPlayer(new Media(f.toUri().toString()));
+    } catch (RuntimeException e) { // MediaException: codec không hỗ trợ
+      VideoPlayerHelper.open(owner.get(), f, it.name());
+      return;
+    }
+    inlinePlayer = p;
+    inlineId = it.id();
+    inlineFile = f;
+    inlineRestore = () -> videoCard(box, it);
+    p.setOnEndOfMedia(() -> {
+      p.pause();
+      p.seek(javafx.util.Duration.ZERO);
+    });
+    p.setOnError(() -> Platform.runLater(() -> {
+      if (inlinePlayer != p) return;
+      stopVideo();
+      VideoPlayerHelper.open(owner.get(), f, it.name());
+    }));
+    showPlayer(box, it);
+    p.play();
+  }
+
+  private void videoCard(VBox box, Item it) {
     State st = state(it.id());
     StackPane play = new StackPane(Icons.of(Icons.PLAY, 26, "#FFFFFF"));
     play.getStyleClass().add("video-play");
@@ -325,30 +404,31 @@ final class MediaBubbles {
     Node bar = thinBar(st.progress, 260);
     bar.visibleProperty().bind(st.busy);
     bar.managedProperty().bind(st.busy);
-    VBox box = new VBox(8, play, title, meta, bar);
+    box.getChildren().setAll(play, title, meta, bar);
+    box.setSpacing(8);
     box.setAlignment(Pos.CENTER);
     box.setPrefSize(300, 170);
-    box.getStyleClass().add("video-card");
+    box.getStyleClass().setAll("video-card");
     box.setCursor(Cursor.HAND);
     box.setOnMouseClicked(e -> {
+      if (!box.getStyleClass().contains("video-card")) return; // đang là trình phát: nút điều khiển tự xử lý
       if (st.busy.get()) {
         st.cancel.set(true);
         return;
       }
-      playVideo(it, st);
+      playVideo(box, it, st);
     });
-    return box;
   }
 
-  private void playVideo(Item it, State st) {
+  private void playVideo(VBox box, Item it, State st) {
     Path f = cache.videoFile(it.id());
     if (Files.isRegularFile(f)) {
-      VideoPlayerHelper.open(owner.get(), f, it.name());
+      playInline(box, it, f);
       return;
     }
     runTransfer(st, "Đang tải...", () -> app.media().download(it.id(), false, f, progress(st), st.cancel), p -> {
       st.status.set("");
-      VideoPlayerHelper.open(owner.get(), p, it.name());
+      playInline(box, it, p);
     });
   }
 

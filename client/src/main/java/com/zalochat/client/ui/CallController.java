@@ -2,6 +2,7 @@ package com.zalochat.client.ui;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zalochat.client.ClientApp;
+import com.zalochat.client.media.CameraCapture;
 import com.zalochat.client.media.VoiceCallManager;
 import com.zalochat.shared.protocol.Packet;
 import com.zalochat.shared.protocol.PacketType;
@@ -27,6 +28,7 @@ final class CallController {
   private String callId; // != null: đang có cuộc gọi (đổ chuông hoặc đang nói)
   private VoiceCallManager mgr;
   private CallDialog dialog;
+  private CameraCapture camera; // chỉ có ở cuộc gọi video đã kết nối
   private String peerName = "";
   private String peerIp; // chỉ có ở cuộc gọi đến (từ CALL_INCOMING)
   private int peerPort;
@@ -180,7 +182,10 @@ final class CallController {
     app.executor().execute(() -> {
       boolean ok = m.start(ip, port);
       Platform.runLater(() -> {
-        if (ok && id.equals(callId)) dialog.setConnected();
+        if (ok && id.equals(callId)) {
+          dialog.setConnected();
+          if (dialog instanceof VideoCallDialog v) startCamera(id, m, v);
+        }
       });
     });
   }
@@ -198,12 +203,35 @@ final class CallController {
     if (message != null) toast.accept(message);
   }
 
+  /** Video Call: hình đối phương (UDP) -> khung lớn; camera của mình -> gửi UDP + ô PiP. Không có camera thì vẫn nói chuyện bình thường. */
+  private void startCamera(String id, VoiceCallManager m, VideoCallDialog v) {
+    m.setVideoListener(v::offerRemoteFrame);
+    CameraCapture cam = new CameraCapture(
+        jpeg -> {
+          m.sendVideo(jpeg);
+          v.offerLocalFrame(jpeg);
+        },
+        msg -> Platform.runLater(() -> {
+          if (id.equals(callId)) toast.accept(msg);
+        }));
+    v.setOnCamera(cam::setPaused);
+    camera = cam;
+    cam.start();
+  }
+
+  private void stopCamera() {
+    CameraCapture c = camera;
+    camera = null;
+    if (c != null) app.executor().execute(c::close); // close() chờ luồng camera dừng: không chặn FX thread
+  }
+
   private void release() {
     VoiceCallManager m = mgr;
     CallDialog d = dialog;
     callId = null;
     mgr = null;
     dialog = null;
+    stopCamera();
     if (d != null) d.close();
     if (m != null) app.executor().execute(m::close); // close() chờ luồng âm thanh dừng: không chặn FX thread
   }
@@ -222,6 +250,9 @@ final class CallController {
     mgr = null;
     dialog = null;
     if (id != null) app.fire(PacketType.CALL_END, Map.of("callId", id));
+    CameraCapture c = camera;
+    camera = null;
+    if (c != null) c.close(); // đóng app: tắt đèn camera ngay
     if (d != null) d.close();
     if (m != null) m.close();
   }

@@ -78,10 +78,13 @@ final class ScreenShareController {
     }
     app.async(
         () -> {
+          // [ÔN TẬP] Kiểm máy chụp được màn hình TRƯỚC khi báo Server
           ScreenShareManager.FrameSource src = ScreenShareManager.robotSource(); // kiểm tra máy chụp được màn hình TRƯỚC khi báo Server
+          // [ÔN TẬP] Port 5000: xin bắt đầu chia sẻ
           Packet r = app.request(PacketType.SCREEN_SHARE_START, Map.of("conversationId", conv));
           if (r.type() != PacketType.SCREEN_SHARE_STATE) return new Object[] {r, null};
           try {
+            // [ÔN TẬP] Port 5001: mở kênh đẩy khung (OpCode 0x04)
             TlsBinaryClient.ScreenPush push = app.media().openScreenPush(conv);
             ScreenShareManager m = new ScreenShareManager(push, src, msg -> Platform.runLater(() -> failOwn(conv, msg)));
             return new Object[] {r, m}; // chưa start: FX thread gắn cửa sổ xem trước vào manager rồi mới chạy
@@ -100,7 +103,9 @@ final class ScreenShareController {
           ownConv = conv;
           put(conv, new Sharer(myId.getAsLong(), "Bạn"));
           preview = new ScreenShareSelfPreviewStage(() -> stopOwn(true));
+          // [ÔN TẬP] Nối khung chụp được vào cửa sổ PiP
           manager.setOnFrame(preview::offerFrame);
+          // [ÔN TẬP] Bắt đầu luồng chụp 6 FPS
           manager.start();
           preview.show();
           onChange.run(); // banner trong khung chat đã nói "Bạn đang chia sẻ màn hình" — không toast thêm để khỏi lặp
@@ -167,6 +172,7 @@ final class ScreenShareController {
           pane.show();
           app.executor().execute(() -> {
             try {
+              // [ÔN TẬP] Người xem: đọc khung liên tục; null = phiên hết
               for (byte[] f; (f = sub.readFrame()) != null; ) pane.offerFrame(f);
             } catch (java.io.IOException e) {
               // kênh đứt: đóng cửa sổ xem bên dưới

@@ -273,24 +273,30 @@ public class ClientApp extends Application implements TlsControlClient.Listener 
           });
       return;
     }
+    // [ÔN TẬP] Chỉ 1 vòng reconnect được chạy
     if (!reconnecting.compareAndSet(false, true)) return;
     Platform.runLater(
         () -> {
           ChatMainController ui = chat;
+          // [ÔN TẬP] Hiện thanh đỏ "Mất kết nối"
           if (ui != null) ui.setConnectionLost(true);
         });
+    // [ÔN TẬP] Chạy vòng thử lại ở luồng nền (không đơ giao diện)
     executor.execute(this::reconnectLoop);
   }
 
   /** Auto-Reconnect: chờ 2s → 4s → 8s → 16s → tối đa 30s giữa các lần thử; thành công thì đồng bộ lại tin bị lỡ. */
   private void reconnectLoop() {
+    // [ÔN TẬP] Lần đầu chờ 2 s
     long delayMs = 2_000;
     try {
       while (loggedIn && reconnecting.get()) {
+        // [ÔN TẬP] Chờ trước khi thử
         Thread.sleep(delayMs);
         if (!loggedIn || !reconnecting.get()) return;
         try {
           TlsControlClient c = connect();
+          // [ÔN TẬP] Kết nối lại + tự đăng nhập lại (mật khẩu chỉ giữ trong RAM)
           Packet r = c.request(PacketType.LOGIN_REQUEST, Map.of("username", credUser, "password", credPass)).get(25, TimeUnit.SECONDS);
           if (r.type() == PacketType.LOGIN_RESULT) {
             setTransferToken(r.payload().path("transferToken").asText(null));
@@ -300,6 +306,7 @@ public class ClientApp extends Application implements TlsControlClient.Listener 
             Platform.runLater(
                 () -> {
                   ChatMainController ui = chat;
+                  // [ÔN TẬP] Báo UI: tải lại hội thoại + tin bị lỡ
                   if (ui != null) ui.onReconnected(serverMs);
                 });
             return;
@@ -311,6 +318,7 @@ public class ClientApp extends Application implements TlsControlClient.Listener 
           return;
         } catch (ExecutionException | IOException | TimeoutException e) {
           closeClient();
+          // [ÔN TẬP] Thất bại: gấp đôi thời gian chờ, tối đa 30 s (exponential backoff)
           delayMs = Math.min(delayMs * 2, 30_000);
         }
       }

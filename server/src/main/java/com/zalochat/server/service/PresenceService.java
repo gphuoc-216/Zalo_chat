@@ -46,6 +46,7 @@ public final class PresenceService implements AutoCloseable {
   }
 
   public void start() {
+    // [ÔN TẬP] Mỗi 10 s quét 1 lần
     scanner.scheduleWithFixedDelay(this::scan, scanIntervalMs, scanIntervalMs, TimeUnit.MILLISECONDS);
   }
 
@@ -53,12 +54,16 @@ public final class PresenceService implements AutoCloseable {
   void scan() {
     try {
       long now = TimeUtil.nowMs();
+      // [ÔN TẬP] Duyệt mọi phiên đang online
       for (ClientSession s : sessions.values()) {
+        // [ÔN TẬP] Quá 45 s không có PING = kết nối "zombie" (rút dây mạng, treo máy)
         if (now - s.getLastHeartbeatMs() > timeoutMs) {
           log.info("Heartbeat timeout ({} ms): ngắt user {}", now - s.getLastHeartbeatMs(), s.getUserId());
+          // [ÔN TẬP] Đóng socket -> luồng đọc thoát -> closeOnce -> ghi OFFLINE
           s.close();
         }
       }
+    // [ÔN TẬP] Bắt lỗi để lịch quét không bị hủy
     } catch (RuntimeException e) { // không để lỗi bất ngờ làm dừng lịch quét
       log.error("Heartbeat scan failed", e);
     }
@@ -69,7 +74,9 @@ public final class PresenceService implements AutoCloseable {
     Set<Long> audience;
     try {
       audience = pool.read(c -> {
+        // [ÔN TẬP] Người cần báo = ai có chung hội thoại với mình...
         Set<Long> ids = new java.util.LinkedHashSet<>(convDao.coMemberIds(c, userId));
+        // [ÔN TẬP] ...cộng thêm bạn bè
         ids.addAll(friendDao.friendIds(c, userId)); // bạn bè chưa nhắn tin vẫn thấy chấm Online
         return ids;
       });
@@ -77,10 +84,12 @@ public final class PresenceService implements AutoCloseable {
       log.warn("Không lấy được danh sách người chung hội thoại để báo presence: {}", e.getMessage());
       return;
     }
+    // [ÔN TẬP] Gói PRESENCE_UPDATE {userId, ONLINE/OFFLINE, lastSeenAt}
     Packet pkt = Packet.of(null, PacketType.PRESENCE_UPDATE, new Presence(userId, status, lastSeenAt));
     for (long id : audience) {
       if (id == userId) continue;
       ClientSession cs = sessions.get(id);
+      // [ÔN TẬP] Chỉ gửi cho người đang online
       if (cs != null) cs.send(pkt);
     }
   }

@@ -58,6 +58,7 @@ public final class BinaryMediaServer implements AutoCloseable {
             return t;
           });
   /** Kết nối chia sẻ màn hình sống lâu: tách khỏi mediaExecutor để không chiếm hết luồng upload/download. */
+  // [ÔN TẬP] Pool riêng cho kết nối chia sẻ sống lâu, không chiếm luồng upload/download
   private final ExecutorService screenExecutor =
       Executors.newCachedThreadPool(
           r -> {
@@ -65,6 +66,7 @@ public final class BinaryMediaServer implements AutoCloseable {
             t.setDaemon(true);
             return t;
           });
+  // [ÔN TẬP] Khung > 1.5 MB là bất thường -> từ chối
   static final int MAX_SCREEN_FRAME = 1_500_000; // JPEG 1280px q0.6 chỉ ~35-70 KB; chặn khung bất thường
   private final Semaphore bigVideoSlots = new Semaphore(8); // Video > 20 MB truyền đồng thời tối đa 8
   private volatile SSLServerSocket serverSocket;
@@ -150,27 +152,33 @@ public final class BinaryMediaServer implements AutoCloseable {
   /** Người phát: nhận chuỗi [int32 độ dài | JPEG] (độ dài 0 = dừng) và relay cho người xem. Đứt kết nối = dừng phiên. */
   private void pushLoop(SSLSocket sock, InputStream in, OutputStream out, ScreenShareService screen, ScreenShareService.Share share) {
     try {
+      // [ÔN TẬP] Nhớ socket để đóng được khi phiên dừng
       share.setPusherConnection(sock);
       writeLine(out, JsonUtil.MAPPER.createObjectNode().put("status", "OK"));
       DataInputStream d = new DataInputStream(in);
       while (true) {
         int len = d.readInt();
+        // [ÔN TẬP] len = 0 nghĩa là người phát dừng
         if (len == 0) break; // người phát chủ động dừng
+        // [ÔN TẬP] Kích thước bậy -> ngắt
         if (len < 0 || len > MAX_SCREEN_FRAME) {
           log.info("Khung hình màn hình sai kích thước ({}), ngắt kênh đẩy", len);
           break;
         }
         byte[] frame = new byte[len];
         d.readFully(frame);
+        // [ÔN TẬP] Phải bắt đầu bằng FF D8 FF (JPEG) -> chống gửi dữ liệu rác
         if (len < 3 || (frame[0] & 0xFF) != 0xFF || (frame[1] & 0xFF) != 0xD8 || (frame[2] & 0xFF) != 0xFF) { // không phải JPEG
           log.info("Khung hình không phải JPEG, ngắt kênh đẩy");
           break;
         }
+        // [ÔN TẬP] Chuyển khung cho người xem
         screen.relay(share, frame);
       }
     } catch (IOException e) {
       log.debug("screen push ended: {}", e.toString());
     } finally {
+      // [ÔN TẬP] Kênh đẩy đứt/đóng -> dừng phiên, báo mọi người
       screen.pusherEnded(share);
       closeQuietly(sock);
     }
@@ -183,13 +191,16 @@ public final class BinaryMediaServer implements AutoCloseable {
       writeLine(out, JsonUtil.MAPPER.createObjectNode().put("status", "OK"));
       DataOutputStream d = new DataOutputStream(out);
       while (!sock.isClosed()) {
+        // [ÔN TẬP] Lấy khung mới nhất, chờ tối đa 1 s (để còn kiểm socket đã đóng chưa)
         byte[] f = sub.next(1_000);
         if (f == null) continue;
+        // [ÔN TẬP] Phiên hết -> ghi 0 báo client rồi thoát
         if (f == ScreenShareService.Subscriber.END) {
           d.writeInt(0);
           d.flush();
           break;
         }
+        // [ÔN TẬP] Gửi [độ dài | JPEG] cho người xem
         d.writeInt(f.length);
         d.write(f);
         d.flush();
@@ -199,6 +210,7 @@ public final class BinaryMediaServer implements AutoCloseable {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } finally {
+      // [ÔN TẬP] Dọn người xem khi thoát
       screen.unsubscribe(share, sub);
       closeQuietly(sock);
     }

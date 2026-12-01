@@ -166,10 +166,12 @@ public final class ControlServer implements AutoCloseable {
     } finally {
       session.closeOnce(() -> {
         if (session.getUserId() != 0) {
+          // [ÔN TẬP] Phiên đóng: hủy cuộc gọi, dừng chia sẻ, rời phòng họp...
           calls.onDisconnect(session); // kết thúc cuộc gọi / dừng chia sẻ màn hình, báo cho đối phương
           screens.onDisconnect(session);
           groupCalls.onDisconnect(session);
         }
+        // [ÔN TẬP] ... rồi ghi OFFLINE + báo bạn bè
         auth.onSessionClosed(session);
       });
     }
@@ -199,6 +201,7 @@ public final class ControlServer implements AutoCloseable {
 
   private void dispatch(ClientSession s, Packet p) {
     PacketType t = p.type();
+    // [ÔN TẬP] State Gate: chưa đăng nhập chỉ được REGISTER / OTP / LOGIN / PING
     if (!s.isAuthenticated() && !PRE_AUTH.contains(t)) {
       s.send(Packet.error(p.requestId(), ErrorCode.ERR_AUTH_001, null));
       if (s.registerViolation() > MAX_VIOLATIONS) {
@@ -210,8 +213,11 @@ public final class ControlServer implements AutoCloseable {
     try {
       Packet reply;
       switch (t) {
+        // [ÔN TẬP] Nhận PING:
         case PING -> {
+          // [ÔN TẬP] cập nhật thời điểm "còn sống"
           s.touchHeartbeat();
+          // [ÔN TẬP] trả PONG kèm giờ Server
           reply = Packet.of(p.requestId(), PacketType.PONG, new Pong(TimeUtil.nowMs()));
         }
         case REGISTER_REQUEST, VERIFY_OTP_REQUEST, LOGIN_REQUEST -> {
@@ -256,6 +262,7 @@ public final class ControlServer implements AutoCloseable {
         case GROUP_REMOVE_MEMBER -> reply = groups.removeMember(s, p);
         case GROUP_LEAVE -> reply = groups.leave(s, p);
         case GROUP_MSG_SEND -> reply = groups.send(s, p);
+        // [ÔN TẬP] Typing / receipt chuyển cho ChatService xử lý
         case TYPING_START -> reply = chat.typing(s, p, true);
         case TYPING_STOP -> reply = chat.typing(s, p, false);
         case MSG_DELIVERED_ACK -> reply = chat.deliveredAck(s, p);

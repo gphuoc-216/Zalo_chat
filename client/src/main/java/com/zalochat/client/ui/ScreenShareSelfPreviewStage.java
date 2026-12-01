@@ -40,6 +40,7 @@ public final class ScreenShareSelfPreviewStage {
   private static final double H_FULL = 210 + 2 * MARGIN;
   private static final double H_COMPACT = 46 + 2 * MARGIN;
 
+  // [ÔN TẬP] PiP: cửa sổ không viền, nền trong suốt
   private final Stage stage = new Stage(StageStyle.TRANSPARENT);
   private final ImageView view = new ImageView();
   private final StackPane imageBox = new StackPane(view);
@@ -114,6 +115,7 @@ public final class ScreenShareSelfPreviewStage {
     scene.setFill(Color.TRANSPARENT);
     scene.getStylesheets().add(ScreenShareSelfPreviewStage.class.getResource("/zalochat.css").toExternalForm());
     stage.setScene(scene);
+    // [ÔN TẬP] Không chặn cửa sổ khác; dòng dưới: luôn nổi trên cùng
     stage.initModality(Modality.NONE);
     stage.setAlwaysOnTop(true);
     stage.setResizable(false);
@@ -179,20 +181,25 @@ public final class ScreenShareSelfPreviewStage {
 
   /** Luồng bất kỳ: giữ khung mới nhất chờ giải mã, không dồn ứ. */
   public void offerFrame(byte[] jpeg) {
+    // [ÔN TẬP] Chỉ giữ khung MỚI NHẤT; chỉ xếp 1 lệnh vẽ lên FX thread
     if (pending.getAndSet(jpeg) == null) Platform.runLater(this::decodeLatest);
   }
 
   private void decodeLatest() {
+    // [ÔN TẬP] Lấy khung mới nhất ra vẽ
     byte[] f = pending.getAndSet(null);
+    // [ÔN TẬP] Đang thu gọn -> không giải mã ảnh (nhẹ máy)
     if (f == null || compact) { // đang thu gọn: bỏ qua giải mã để nhẹ máy
       fpsFrames++;
       return;
     }
+    // [ÔN TẬP] Giải mã JPEG thành ảnh
     Image img = new Image(new ByteArrayInputStream(f));
     if (!img.isError()) view.setImage(img);
     fpsFrames++;
     long now = System.nanoTime();
     if (now - fpsWindowStart >= 1_000_000_000L) {
+      // [ÔN TẬP] Hiện số FPS thực tế
       fps.setText(Math.round(fpsFrames * 1e9 / (now - fpsWindowStart)) + " FPS");
       fpsFrames = 0;
       fpsWindowStart = now;

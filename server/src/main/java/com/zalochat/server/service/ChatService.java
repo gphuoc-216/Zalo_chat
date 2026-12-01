@@ -344,6 +344,7 @@ public final class ChatService {
     long me = s.getUserId();
     Set<Long> members = groups.members(r.conversationId());
     if (!members.contains(me)) throw err(ErrorCode.ERR_CHAT_001, null);
+    // [ÔN TẬP] Chuyển tiếp TYPING_INDICATOR cho thành viên khác, KHÔNG ghi DB
     pushTo(members, me, Packet.of(null, PacketType.TYPING_INDICATOR, new TypingIndicator(r.conversationId(), me, profile(me).displayName(), typing)));
     return null;
   }
@@ -361,8 +362,10 @@ public final class ChatService {
         tx(
             c -> {
               MessageDAO.Header h = msgDao.header(c, msgId).filter(x -> x.conversationId() == convId).orElseThrow(() -> err(ErrorCode.ERR_CHAT_003, "Tin nhắn không tồn tại"));
+              // [ÔN TẬP] SENT -> DELIVERED; chỉ khi thật sự đổi mới trả về người gửi
               return receiptDao.markDelivered(c, msgId, me, now) ? h.senderId() : null;
             });
+    // [ÔN TẬP] Báo người gửi: "Đã nhận"
     if (sender != null) pushTo(Set.of(sender), me, Packet.of(null, PacketType.MSG_STATE_UPDATED, new StateUpdated(convId, msgId, me, "DELIVERED", now)));
     return null;
   }
@@ -374,6 +377,7 @@ public final class ChatService {
   public void deliverOnLogin(long me) {
     try {
       long now = TimeUtil.nowMs();
+      // [ÔN TẬP] Vừa đăng nhập: mọi tin nhận lúc offline -> DELIVERED hàng loạt
       for (ReceiptDAO.Delivered d : tx(c -> receiptDao.markAllDelivered(c, me, now))) {
         pushTo(Set.of(d.senderId()), me, Packet.of(null, PacketType.MSG_STATE_UPDATED, new StateUpdated(d.conversationId(), d.upToMessageId(), me, "DELIVERED", now)));
       }
@@ -395,9 +399,12 @@ public final class ChatService {
         tx(
             c -> {
               if (msgDao.header(c, upTo).filter(x -> x.conversationId() == convId).isEmpty()) throw err(ErrorCode.ERR_CHAT_003, "Tin nhắn không tồn tại");
+              // [ÔN TẬP] Lưu con trỏ "đã đọc tới tin nào"
               convDao.advanceReadCursor(c, convId, me, upTo);
+              // [ÔN TẬP] SENT/DELIVERED -> READ
               return receiptDao.markRead(c, convId, me, upTo, now);
             });
+    // [ÔN TẬP] Báo người gửi: "Đã xem"
     if (!senders.isEmpty()) pushTo(senders, me, Packet.of(null, PacketType.MSG_STATE_UPDATED, new StateUpdated(convId, upTo, me, "READ", now)));
     return null;
   }

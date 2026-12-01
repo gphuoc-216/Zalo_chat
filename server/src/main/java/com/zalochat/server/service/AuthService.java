@@ -235,17 +235,22 @@ public final class AuthService {
     }
     loginAttempts.remove(key);
 
+    // [ÔN TẬP] Gắn danh tính cho phiên
     session.setIdentity(u.userId(), u.username(), u.displayName());
     ClientSession[] kicked = new ClientSession[1];
+    // [ÔN TẬP] compute nguyên tử: đặt phiên mới, lấy ra phiên cũ nếu đăng nhập 2 nơi
     activeSessions.compute(
         u.userId(),
         (id, old) -> {
           if (old != null && old != session) kicked[0] = old;
           return session;
         });
+    // [ÔN TẬP] Đá phiên cũ bằng FORCE_LOGOUT
     if (kicked[0] != null) kicked[0].kick("Tài khoản đã đăng nhập trên thiết bị khác");
     try {
+      // [ÔN TẬP] Ghi MySQL: users.status = ONLINE
       userDao.setOnline(u.userId());
+      // [ÔN TẬP] Phiên -> AUTHENTICATED
       session.markAuthenticated();
     } catch (SQLException | IOException e) {
       activeSessions.remove(u.userId(), session);
@@ -253,6 +258,7 @@ public final class AuthService {
     }
     log.info("User '{}' logged in", u.username());
     long now = TimeUtil.nowMs();
+    // [ÔN TẬP] Báo bạn bè: mình vừa Online
     presence.announce(u.userId(), "ONLINE", now);
     return Packet.of(
         p.requestId(),
@@ -267,7 +273,9 @@ public final class AuthService {
 
   /** transferToken = userId.expiresAtMs.HMAC-SHA256(userId.expiresAtMs) */
   private String issueToken(long userId, long expiresAtMs) {
+    // [ÔN TẬP] Token Port 5001 = userId.hạn_dùng ...
     String data = userId + "." + expiresAtMs;
+    // [ÔN TẬP] ... + chữ ký HMAC-SHA256 bằng khóa bí mật Server -> client không tự chế được
     return data + "." + HashUtil.hmacSha256Hex(tokenSecret, data);
   }
 
@@ -277,6 +285,7 @@ public final class AuthService {
     String[] parts = token.split("\\.");
     if (parts.length != 3) return -1;
     String expected = HashUtil.hmacSha256Hex(secret, parts[0] + "." + parts[1]);
+    // [ÔN TẬP] So chữ ký thời gian hằng (chống timing attack)
     if (!java.security.MessageDigest.isEqual(expected.getBytes(java.nio.charset.StandardCharsets.UTF_8), parts[2].getBytes(java.nio.charset.StandardCharsets.UTF_8))) return -1;
     try {
       return Long.parseLong(parts[1]) > nowMs ? Long.parseLong(parts[0]) : -1;
@@ -289,13 +298,16 @@ public final class AuthService {
   public void onSessionClosed(ClientSession s) {
     long uid = s.getUserId();
     // Chỉ ghi OFFLINE nếu session này vẫn là phiên đang active; phiên bị đá thì user đã ONLINE ở phiên mới.
+    // [ÔN TẬP] Chỉ xóa nếu ĐÚNG phiên này (phiên bị đá không ghi Offline nhầm)
     if (uid != 0 && activeSessions.remove(uid, s)) {
       long now = TimeUtil.nowMs();
       try {
+        // [ÔN TẬP] Ghi MySQL: OFFLINE + last_seen
         userDao.setOffline(uid, now);
       } catch (SQLException e) {
         log.error("Cannot set user offline", e);
       }
+      // [ÔN TẬP] Báo bạn bè: Offline
       presence.announce(uid, "OFFLINE", now);
     }
   }

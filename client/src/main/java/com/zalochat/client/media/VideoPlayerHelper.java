@@ -127,6 +127,57 @@ public final class VideoPlayerHelper {
     return box;
   }
 
+  /**
+   * Trình phát nhỏ nằm NGAY TRONG bong bóng chat (như Zalo PC): khung video rộng {@code width} px + Phát/Dừng, thanh tua, thời gian,
+   * nút phóng to ({@code expand}). Vòng đời {@code player} (dispose) do người gọi quản lý. Gọi trên FX thread.
+   */
+  public static VBox inline(MediaPlayer player, double width, Runnable expand) {
+    MediaView view = new MediaView(player);
+    view.setPreserveRatio(true);
+    view.setFitWidth(width);
+    view.setFitHeight(width * 9 / 16);
+    StackPane screen = new StackPane(view);
+    screen.setMinSize(width, width * 9 / 16);
+    screen.setStyle("-fx-background-color: black; -fx-background-radius: 8;");
+    screen.setOnMouseClicked(e -> togglePlay(player)); // bấm vào hình cũng phát/dừng
+
+    Button play = new Button();
+    play.getStyleClass().add("icon-btn");
+    play.setGraphic(Icons.of(player.getStatus() == MediaPlayer.Status.PLAYING ? Icons.PAUSE : Icons.PLAY, 16, "#FFFFFF"));
+    play.setOnAction(e -> togglePlay(player));
+    player.statusProperty().addListener((o, a, s) -> play.setGraphic(Icons.of(s == MediaPlayer.Status.PLAYING ? Icons.PAUSE : Icons.PLAY, 16, "#FFFFFF")));
+    Slider seek = new Slider(0, Math.max(1, player.getTotalDuration() == null || player.getTotalDuration().isUnknown() ? 1 : player.getTotalDuration().toSeconds()), 0);
+    HBox.setHgrow(seek, Priority.ALWAYS);
+    Label time = new Label("0:00 / 0:00");
+    time.setStyle("-fx-text-fill: white; -fx-font-size: 11px;");
+    player.totalDurationProperty().addListener((o, a, d) -> seek.setMax(Math.max(1, d.toSeconds())));
+    player.currentTimeProperty().addListener((o, a, t) -> {
+      if (!seek.isValueChanging()) seek.setValue(t.toSeconds());
+      time.setText(fmt(t) + " / " + fmt(player.getTotalDuration()));
+    });
+    seek.valueChangingProperty().addListener((o, a, changing) -> {
+      if (!changing) player.seek(Duration.seconds(seek.getValue()));
+    });
+    seek.setOnMouseReleased(e -> player.seek(Duration.seconds(seek.getValue())));
+    Button full = new Button();
+    full.getStyleClass().add("icon-btn");
+    full.setGraphic(Icons.of(Icons.SCREEN, 16, "#FFFFFF"));
+    full.setOnAction(e -> expand.run());
+
+    HBox controls = new HBox(6, play, seek, time, full);
+    controls.setAlignment(Pos.CENTER_LEFT);
+    controls.setPadding(new Insets(4, 6, 4, 6));
+    controls.setStyle("-fx-background-color: #1b2733; -fx-background-radius: 0 0 8 8;");
+    VBox box = new VBox(screen, controls);
+    box.setMaxWidth(width);
+    return box;
+  }
+
+  private static void togglePlay(MediaPlayer player) {
+    if (player.getStatus() == MediaPlayer.Status.PLAYING) player.pause();
+    else player.play();
+  }
+
   private static String fmt(Duration d) {
     if (d == null || d.isUnknown() || d.isIndefinite()) return "0:00";
     long s = (long) d.toSeconds();

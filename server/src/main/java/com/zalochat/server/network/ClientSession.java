@@ -24,8 +24,11 @@ public final class ClientSession {
   public enum State { TCP_CONNECTED, TLS_READY, AUTHENTICATED, CLOSED }
 
   private static final Logger log = LoggerFactory.getLogger(ClientSession.class);
+  // [ÔN TẬP] Bắt tay TLS tối đa 10 s
   private static final int HANDSHAKE_TIMEOUT_MS = 10_000;
+  // [ÔN TẬP] Đã TLS mà chưa đăng nhập: im lặng 60 s bị cắt (chống giữ kết nối rỗng)
   private static final int PRE_AUTH_IDLE_TIMEOUT_MS = 60_000;
+  // [ÔN TẬP] Hàng đợi gửi tối đa 500 gói (có giới hạn -> không tràn RAM)
   private static final int SEND_QUEUE_CAPACITY = 500;
   /** Dấu hiệu "ghi nốt hàng đợi rồi đóng socket". */
   private static final Packet CLOSE_MARKER = new Packet(null, PacketType.ERROR, 0, null);
@@ -34,10 +37,12 @@ public final class ClientSession {
   private final NdjsonReader reader;
   private final OutputStream out;
   private final ReentrantLock sendLock = new ReentrantLock();
+  // [ÔN TẬP] Bảo đảm dọn dẹp phiên chỉ chạy 1 lần
   private final AtomicBoolean cleanedUp = new AtomicBoolean(false);
   private final ArrayBlockingQueue<Packet> sendQueue = new ArrayBlockingQueue<>(SEND_QUEUE_CAPACITY);
   private final AtomicBoolean writerStarted = new AtomicBoolean(false);
   private volatile Thread writer;
+  // [ÔN TẬP] Lần cuối nhận PING; PresenceService dựa vào đây để tìm kết nối "chết"
   private volatile long lastHeartbeatMs = TimeUtil.nowMs();
   private volatile State state = State.TCP_CONNECTED;
   private volatile long userId;
@@ -53,10 +58,15 @@ public final class ClientSession {
 
   /** Bắt tay TLS (chỉ TLS 1.2/1.3); chưa đăng nhập thì có idle timeout để chống giữ kết nối rỗng. */
   public void startTls() throws IOException {
+    // [ÔN TẬP] Chỉ TLS 1.2/1.3
     socket.setEnabledProtocols(SslContextFactory.PROTOCOLS);
+    // [ÔN TẬP] Đặt hạn 10 s cho bắt tay
     socket.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
+    // [ÔN TẬP] Bắt tay TLS: Server trình chứng chỉ trong server.p12
     socket.startHandshake();
+    // [ÔN TẬP] Chuyển sang hạn 60 s chờ đăng nhập
     socket.setSoTimeout(PRE_AUTH_IDLE_TIMEOUT_MS);
+    // [ÔN TẬP] Máy trạng thái: TCP_CONNECTED -> TLS_READY
     state = State.TLS_READY;
   }
 
@@ -71,7 +81,9 @@ public final class ClientSession {
   public boolean send(Packet p) {
     if (state == State.CLOSED) return false;
     startWriter();
+    // [ÔN TẬP] offer không chặn; trả false = hàng đợi đầy = client đọc quá chậm
     if (!sendQueue.offer(p)) {
+      // [ÔN TẬP] -> ngắt riêng client chậm, không kéo chậm người khác (backpressure)
       log.warn("Slow consumer {}: send queue full ({}), disconnecting", remoteAddress(), SEND_QUEUE_CAPACITY);
       close();
       return false;
@@ -96,7 +108,9 @@ public final class ClientSession {
   private void writeLoop() {
     try {
       while (true) {
+        // [ÔN TẬP] Luồng "session-writer" ngủ chờ đến khi có gói cần gửi
         Packet p = sendQueue.take();
+        // [ÔN TẬP] Gặp dấu "đóng" -> ghi xong hàng đợi rồi thoát
         if (p == CLOSE_MARKER) break;
         if (!writeNow(p)) return;
       }
@@ -110,6 +124,7 @@ public final class ClientSession {
   /** Ghi đồng bộ dưới sendLock. @return false nếu ghi lỗi (socket đã được đóng). */
   private boolean writeNow(Packet p) {
     byte[] data = (p.toJson() + "\n").getBytes(StandardCharsets.UTF_8);
+    // [ÔN TẬP] Khóa ghi: 1 thời điểm chỉ 1 luồng ghi socket
     sendLock.lock();
     try {
       out.write(data);
@@ -138,13 +153,16 @@ public final class ClientSession {
   }
 
   public void markAuthenticated() throws IOException {
+    // [ÔN TẬP] Đã login: bỏ timeout đọc, việc phát hiện chết giao cho heartbeat
     socket.setSoTimeout(0); // phát hiện zombie do PresenceService quét theo lastHeartbeatMs
     touchHeartbeat();
+    // [ÔN TẬP] -> AUTHENTICATED: được gửi gói nghiệp vụ
     state = State.AUTHENTICATED;
   }
 
   /** Ghi nhận PING (hoặc vừa đăng nhập). */
   public void touchHeartbeat() {
+    // [ÔN TẬP] Mỗi PING cập nhật thời điểm "còn sống"
     lastHeartbeatMs = TimeUtil.nowMs();
   }
 
@@ -158,9 +176,12 @@ public final class ClientSession {
 
   /** Dọn dẹp idempotent: chỉ lần gọi đầu chạy {@code onClose}, rồi đóng socket. */
   public void closeOnce(Runnable onClose) {
+    // [ÔN TẬP] Chỉ lần đầu chạy (nhiều luồng có thể cùng gọi)
     if (!cleanedUp.compareAndSet(false, true)) return;
+    // [ÔN TẬP] -> CLOSED
     state = State.CLOSED;
     try {
+      // [ÔN TẬP] Chạy dọn dẹp: hủy cuộc gọi, dừng chia sẻ, ghi OFFLINE
       onClose.run();
     } finally {
       close();
@@ -203,6 +224,7 @@ public final class ClientSession {
 
   /** IP của client (đã bỏ scope-id IPv6) — Server báo cho đối phương để gửi UDP thoại trực tiếp. */
   public String remoteIp() {
+    // [ÔN TẬP] IP lấy từ chính kết nối TLS (client không giả được) -> báo cho bên kia để gửi UDP thoại
     java.net.InetAddress a = socket.getInetAddress();
     if (a == null) return null;
     String h = a.getHostAddress();

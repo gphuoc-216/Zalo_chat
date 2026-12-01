@@ -26,9 +26,12 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
  */
 public final class ScreenShareManager implements AutoCloseable {
 
+  // [ÔN TẬP] 6 khung / giây
   public static final int FPS = 6;
   public static final long FRAME_INTERVAL_MS = 1000 / FPS; // ~166 ms
+  // [ÔN TẬP] Thu nhỏ tối đa rộng 1280 px
   public static final int MAX_WIDTH = 1280;
+  // [ÔN TẬP] Chất lượng JPEG 60%
   public static final float JPEG_QUALITY = 0.60f;
 
   @FunctionalInterface
@@ -42,6 +45,7 @@ public final class ScreenShareManager implements AutoCloseable {
       Robot robot = new Robot();
       return () -> {
         Dimension d = Toolkit.getDefaultToolkit().getScreenSize();
+        // [ÔN TẬP] Chụp toàn màn hình bằng java.awt.Robot
         return robot.createScreenCapture(new Rectangle(d));
       };
     } catch (AWTException | RuntimeException e) { // HeadlessException là RuntimeException
@@ -118,11 +122,15 @@ public final class ScreenShareManager implements AutoCloseable {
     try {
       while (!closed.get()) {
         long t0 = System.nanoTime();
+        // [ÔN TẬP] Chụp + thu nhỏ + nén JPEG
         byte[] jpeg = encodeJpeg(source.capture(), MAX_WIDTH, JPEG_QUALITY);
+        // [ÔN TẬP] Gửi lên Server qua Port 5001
         push.send(jpeg);
         framesSent.incrementAndGet();
         Consumer<byte[]> cb = onFrame;
+        // [ÔN TẬP] Đưa CÙNG khung đó cho cửa sổ PiP (không tải lại từ Server)
         if (cb != null) cb.accept(jpeg);
+        // [ÔN TẬP] Ngủ phần thời gian còn lại để giữ đúng 6 FPS
         long sleep = FRAME_INTERVAL_MS - (System.nanoTime() - t0) / 1_000_000;
         if (sleep > 0) Thread.sleep(sleep);
       }

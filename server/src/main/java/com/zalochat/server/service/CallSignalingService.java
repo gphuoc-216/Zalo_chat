@@ -48,13 +48,16 @@ public final class CallSignalingService implements AutoCloseable {
     }
   }
 
+  // [ÔN TẬP] Đổ chuông tối đa 45 s
   static final long RING_TIMEOUT_MS = 45_000;
 
   private final ChatService chat;
   private final UserDAO userDao;
   private final GroupService groups;
   private final Map<Long, ClientSession> sessions;
+  // [ÔN TẬP] callId -> cuộc gọi
   private final Map<String, Call> calls = new ConcurrentHashMap<>();
+  // [ÔN TẬP] userId -> callId: tra nhanh ai đang bận
   private final Map<Long, String> userCall = new ConcurrentHashMap<>(); // userId → callId đang tham gia (gồm cả đang đổ chuông)
   private final ScheduledExecutorService timers =
       Executors.newSingleThreadScheduledExecutor(
@@ -90,9 +93,11 @@ public final class CallSignalingService implements AutoCloseable {
   /** CALL_INVITE → CALL_BUSY (người nhận offline/đang bận, hoặc mình đang gọi) hoặc CALL_INVITE {state:"RINGING"} + đẩy CALL_INCOMING. */
   public Packet invite(ClientSession s, Packet p) {
     InviteReq r = ChatService.body(p, InviteReq.class);
+    // [ÔN TẬP] callId phải là UUID
     String callId = requireCallId(r.callId());
     long me = s.getUserId();
     if (r.calleeId() == null || r.calleeId() == me) throw ChatService.err(ErrorCode.ERR_CHAT_002, "Người nhận không hợp lệ");
+    // [ÔN TẬP] Cổng UDP phải trong 1..65535
     requirePort(r.callerUdpPort());
     long callee = r.calleeId();
     if (chat.read(c -> userDao.findProfile(c, callee)).isEmpty()) throw ChatService.err(ErrorCode.ERR_CHAT_003, "Người nhận không tồn tại");
@@ -101,19 +106,24 @@ public final class CallSignalingService implements AutoCloseable {
       if (!members.contains(me) || !members.contains(callee)) throw ChatService.err(ErrorCode.ERR_CHAT_001, null);
     }
     ClientSession calleeSession = sessions.get(callee);
+    // [ÔN TẬP] Người nhận offline -> CALL_BUSY{OFFLINE}
     if (calleeSession == null) return busy(p, callId, "OFFLINE");
 
     Call call;
     synchronized (this) {
+      // [ÔN TẬP] Trong synchronized: kiểm bận + đặt chỗ là 1 bước nguyên tử (2 người cùng gọi 1 người thì 1 người nhận BUSY)
       if (userCall.containsKey(me) || userCall.containsKey(callee) || calls.containsKey(callId) || inRoom(me) || inRoom(callee)) return busy(p, callId, "BUSY");
       call = new Call(callId, me, callee);
       calls.put(callId, call);
       userCall.put(me, callId);
       userCall.put(callee, callId);
+      // [ÔN TẬP] Hẹn giờ 45 s: không ai nghe -> NO_ANSWER
       call.ringTimer = timers.schedule(() -> ringTimeout(callId), RING_TIMEOUT_MS, TimeUnit.MILLISECONDS);
     }
     UserProfileDTO caller = chat.profile(me);
+    // [ÔN TẬP] Đẩy CALL_INCOMING cho B kèm IP (lấy từ socket) + cổng UDP của A (+ cờ video)
     calleeSession.send(Packet.of(null, PacketType.CALL_INCOMING, new Incoming(callId, r.conversationId(), caller, s.remoteIp(), r.callerUdpPort(), Boolean.TRUE.equals(r.video()))));
+    // [ÔN TẬP] Trả lời A: đang đổ chuông
     return Packet.of(p.requestId(), PacketType.CALL_INVITE, new Ringing(callId, "RINGING"));
   }
 
@@ -125,14 +135,17 @@ public final class CallSignalingService implements AutoCloseable {
     Call call;
     synchronized (this) {
       call = r.callId() == null ? null : calls.get(r.callId());
+      // [ÔN TẬP] Chỉ người được gọi, và cuộc gọi còn đang đổ chuông
       if (call == null || call.calleeId != me || call.active) throw ChatService.err(ErrorCode.ERR_CHAT_003, "Cuộc gọi không còn tồn tại");
       ClientSession caller = sessions.get(call.callerId);
       if (caller == null) {
         remove(call);
         throw ChatService.err(ErrorCode.ERR_CHAT_003, "Người gọi đã ngắt kết nối");
       }
+      // [ÔN TẬP] Đánh dấu đang nói chuyện
       call.active = true;
       if (call.ringTimer != null) call.ringTimer.cancel(false);
+      // [ÔN TẬP] Báo A: IP + cổng UDP của B -> hai bên bắt đầu gửi UDP thẳng cho nhau
       caller.send(Packet.of(null, PacketType.CALL_ACCEPT, new Accepted(call.id, me, s.remoteIp(), r.calleeUdpPort())));
     }
     return Packet.of(p.requestId(), PacketType.CALL_ACCEPT, new Ringing(call.id, "ACTIVE"));
@@ -160,12 +173,14 @@ public final class CallSignalingService implements AutoCloseable {
     if (current != null && current != closed) return; // user đã đăng nhập lại ở phiên mới: không đụng
     String callId = userCall.get(uid);
     Call call = callId == null ? null : calls.get(callId);
+    // [ÔN TẬP] Rớt mạng -> báo bên kia CALL_END{DISCONNECTED}
     if (call != null) finish(call, call.other(uid), PacketType.CALL_END, "DISCONNECTED");
   }
 
   private void ringTimeout(String callId) {
     Call call = calls.get(callId);
     if (call == null || call.active) return;
+    // [ÔN TẬP] Hết 45 s không ai nghe
     Packet end = Packet.of(null, PacketType.CALL_END, new Ended(callId, "NO_ANSWER"));
     synchronized (this) {
       if (!remove(call)) return;
@@ -190,6 +205,7 @@ public final class CallSignalingService implements AutoCloseable {
 
   /** @return true nếu cuộc gọi vẫn còn và vừa được gỡ. */
   private boolean remove(Call call) {
+    // [ÔN TẬP] remove có điều kiện: chỉ thành công 1 lần -> không báo kết thúc 2 lần
     if (!calls.remove(call.id, call)) return false;
     userCall.remove(call.callerId, call.id);
     userCall.remove(call.calleeId, call.id);
