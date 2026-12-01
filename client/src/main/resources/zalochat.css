@@ -102,6 +102,11 @@
 .tool-btn { -fx-background-color: transparent; -fx-background-radius: 6; -fx-min-width: 34; -fx-min-height: 34; -fx-pref-width: 34; -fx-pref-height: 34; -fx-padding: 0; -fx-cursor: hand; }
 .tool-btn:hover { -fx-background-color: #EAEDF0; }
 .tool-btn:disabled { -fx-opacity: 0.45; }
+.call-header-btn { -fx-background-color: #FFFFFF; -fx-border-color: #D1D5DB; -fx-border-width: 1.2; -fx-border-radius: 8; -fx-background-radius: 8; -fx-min-width: 36; -fx-min-height: 36; -fx-pref-width: 36; -fx-pref-height: 36; -fx-padding: 0; -fx-cursor: hand; }
+.call-header-btn .svg-icon { -fx-fill: #374151; }
+.call-header-btn:hover { -fx-background-color: #F3F4F6; -fx-border-color: #0068FF; }
+.call-header-btn:hover .svg-icon { -fx-fill: #0068FF; }
+.call-header-btn:disabled { -fx-opacity: 0.45; }
 .round-btn { -fx-background-radius: 999; }
 .round-btn:hover { -fx-background-color: #F3F5F6; }
 .filter-tab { -fx-background-color: transparent; -fx-text-fill: #5A6981; -fx-padding: 6 2 7 2; -fx-font-size: 13px; -fx-font-weight: bold; -fx-cursor: hand; -fx-border-color: transparent; -fx-border-width: 0 0 2 0; -fx-background-radius: 0; }
@@ -140,6 +145,9 @@
 .bubble-text { -fx-font-family: "Segoe UI", "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; -fx-font-size: 14px; -fx-text-fill: #081C36; }
 .emoji-big { -fx-font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI", sans-serif; -fx-font-size: 36px; }
 .bubble-sender { -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0068FF; }
+.sender-name { -fx-font-family: "Segoe UI", system-ui, sans-serif; -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #475569; -fx-padding: 0 2 1 2; }
+.sender-name-mine { -fx-font-family: "Segoe UI", system-ui, sans-serif; -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: #0068FF; -fx-padding: 0 2 1 2; }
+.bubble-sender-row { -fx-alignment: top-left; }
 .bubble-time { -fx-font-size: 11px; -fx-text-fill: #7589A3; }
 .state-pill { -fx-background-color: rgba(0, 0, 0, 0.35); -fx-text-fill: white; -fx-font-size: 11px; -fx-background-radius: 999; -fx-padding: 1 8; }
 .react-btn { -fx-background-color: #FFFFFF; -fx-background-radius: 999; -fx-padding: 4; -fx-cursor: hand; -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.18), 4, 0, 0, 1); }
@@ -197,3 +205,19 @@
 .pip-icon:hover { -fx-background-color: rgba(255, 255, 255, 0.16); -fx-background-radius: 6; }
 .pip-btn { -fx-background-color: rgba(255, 255, 255, 0.16); -fx-text-fill: white; }
 .pip-stop { -fx-background-color: #E03131; -fx-text-fill: white; -fx-font-weight: bold; }
+
+/* --- Cuoc goi Video In-App (Dark Theme) --- */
+.video-call-root { -fx-background-color: #18191A; }
+.video-pip { -fx-background-color: #242526; -fx-background-radius: 12; -fx-border-color: rgba(255, 255, 255, 0.25); -fx-border-width: 1.5; -fx-border-radius: 12; -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.45), 14, 0.2, 0, 4); }
+.video-controls-bar { -fx-background-color: rgba(24, 25, 26, 0.85); -fx-background-radius: 999; -fx-border-color: rgba(255, 255, 255, 0.14); -fx-border-radius: 999; -fx-padding: 10 20; }
+.video-ctrl-btn { -fx-background-color: rgba(255, 255, 255, 0.16); -fx-background-radius: 999; -fx-min-width: 46; -fx-min-height: 46; -fx-pref-width: 46; -fx-pref-height: 46; -fx-cursor: hand; }
+.video-ctrl-btn:hover { -fx-background-color: rgba(255, 255, 255, 0.28); }
+.video-ctrl-btn.video-ctrl-off { -fx-background-color: #FFFFFF; }
+.video-hangup-btn { -fx-background-color: #E03131; -fx-background-radius: 999; -fx-min-width: 56; -fx-min-height: 46; -fx-pref-width: 56; -fx-pref-height: 46; -fx-cursor: hand; }
+.video-hangup-btn:hover { -fx-background-color: #C92A2A; }
+.video-accept-btn { -fx-background-color: #31C24D; -fx-text-fill: white; -fx-font-weight: bold; -fx-background-radius: 999; -fx-padding: 10 22; -fx-cursor: hand; }
+.video-accept-btn:hover { -fx-background-color: #28A745; }
+.video-reject-btn { -fx-background-color: #E03131; -fx-text-fill: white; -fx-font-weight: bold; -fx-background-radius: 999; -fx-padding: 10 22; -fx-cursor: hand; }
+.video-reject-btn:hover { -fx-background-color: #C92A2A; }
+.video-status-pill { -fx-background-color: rgba(0, 0, 0, 0.45); -fx-text-fill: #E4E6EB; -fx-background-radius: 999; -fx-padding: 6 14; -fx-font-size: 13px; -fx-font-weight: bold; }
+.video-badge-live { -fx-background-color: rgba(49, 194, 77, 0.2); -fx-text-fill: #4ADE80; -fx-background-radius: 999; -fx-padding: 3 10; -fx-font-size: 11px; -fx-font-weight: bold; }

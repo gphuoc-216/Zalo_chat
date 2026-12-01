@@ -6,6 +6,7 @@ import com.zalochat.client.media.ScreenShareManager;
 import com.zalochat.client.ui.ChatMainController;
 import com.zalochat.client.ui.ChatPreviewProbe;
 import com.zalochat.client.ui.ScreenShareViewerPane;
+import com.zalochat.client.ui.VideoCallDialog;
 import com.zalochat.client.ui.VoiceCallDialog;
 import com.zalochat.shared.protocol.Packet;
 import com.zalochat.shared.protocol.PacketType;
@@ -79,6 +80,18 @@ class ChatLayoutSmokeTest {
       }
       pane.close();
       pane.close();
+
+      VideoCallDialog vidIn = new VideoCallDialog(null, "Binh", 2, "An", 1, true, actions);
+      vidIn.showInCallButtons();
+      vidIn.setConnected();
+      vidIn.close();
+      vidIn.close();
+
+      VideoCallDialog vidOut = new VideoCallDialog(null, "Binh", 2, "An", 1, false, actions);
+      vidOut.setRinging();
+      assertFalse(vidOut.isCameraOff());
+      vidOut.close();
+      vidOut.close();
     });
   }
 
@@ -94,6 +107,9 @@ class ChatLayoutSmokeTest {
         assertEquals(2, r.dateDividers(), "Hôm qua + Hôm nay");
         assertEquals(1, r.statePills(), "nhãn trạng thái chỉ ở tin cuối của mình");
         assertTrue(r.thinBars() >= 1, "bong bóng ghi âm dùng thanh tiến trình mảnh");
+        assertEquals(2, r.callHeaderBtns(), "có 2 nút Gọi thoại và Video Call có viền");
+        assertTrue(r.senderNames() >= 3, "tin đối phương P2P phải hiện tên người gửi");
+        assertTrue(r.senderNamesMine() >= 3, "tin của mình P2P phải hiện tên Bạn");
       } catch (java.io.IOException e) {
         throw new AssertionError(e);
       }

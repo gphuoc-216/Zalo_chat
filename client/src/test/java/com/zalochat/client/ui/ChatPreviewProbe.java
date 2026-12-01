@@ -18,7 +18,7 @@ public final class ChatPreviewProbe {
   private ChatPreviewProbe() {}
 
   /** Số hàng hội thoại trong danh sách + số ô còn lại sau khi nạp dữ liệu mẫu, để test chặn lại lỗi "ô rỗng xanh nhạt". */
-  public record Result(int rows, int bubbleRows, int dateDividers, int statePills, int thinBars) {}
+  public record Result(int rows, int bubbleRows, int dateDividers, int statePills, int thinBars, int callHeaderBtns, int senderNames, int senderNamesMine) {}
 
   private static JsonNode json(String s) {
     try {
@@ -115,7 +115,10 @@ public final class ChatPreviewProbe {
             root.lookupAll(".bubble").size(),
             root.lookupAll(".date-divider").size(),
             root.lookupAll(".state-pill").size(),
-            root.lookupAll(".thin-track").size());
+            root.lookupAll(".thin-track").size(),
+            root.lookupAll(".call-header-btn").size(),
+            root.lookupAll(".sender-name").size(),
+            root.lookupAll(".sender-name-mine").size());
     if (png != null) {
       WritableImage img = scene.snapshot(null);
       BufferedImage bi = new BufferedImage((int) img.getWidth(), (int) img.getHeight(), BufferedImage.TYPE_INT_ARGB);

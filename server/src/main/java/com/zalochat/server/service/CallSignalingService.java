@@ -20,11 +20,11 @@ import java.util.concurrent.TimeUnit;
  */
 public final class CallSignalingService implements AutoCloseable {
 
-  public record InviteReq(String callId, Long conversationId, Long calleeId, Integer callerUdpPort) {}
+  public record InviteReq(String callId, Long conversationId, Long calleeId, Integer callerUdpPort, Boolean video) {}
   public record AcceptReq(String callId, Integer calleeUdpPort) {}
   public record CallRef(String callId) {}
 
-  public record Incoming(String callId, Long conversationId, UserProfileDTO caller, String callerIp, int callerUdpPort) {}
+  public record Incoming(String callId, Long conversationId, UserProfileDTO caller, String callerIp, int callerUdpPort, boolean video) {}
   public record Accepted(String callId, long calleeId, String calleeIp, int calleeUdpPort) {}
   public record Ringing(String callId, String state) {}
   public record Busy(String callId, String reason) {}
@@ -113,7 +113,7 @@ public final class CallSignalingService implements AutoCloseable {
       call.ringTimer = timers.schedule(() -> ringTimeout(callId), RING_TIMEOUT_MS, TimeUnit.MILLISECONDS);
     }
     UserProfileDTO caller = chat.profile(me);
-    calleeSession.send(Packet.of(null, PacketType.CALL_INCOMING, new Incoming(callId, r.conversationId(), caller, s.remoteIp(), r.callerUdpPort())));
+    calleeSession.send(Packet.of(null, PacketType.CALL_INCOMING, new Incoming(callId, r.conversationId(), caller, s.remoteIp(), r.callerUdpPort(), Boolean.TRUE.equals(r.video()))));
     return Packet.of(p.requestId(), PacketType.CALL_INVITE, new Ringing(callId, "RINGING"));
   }
 

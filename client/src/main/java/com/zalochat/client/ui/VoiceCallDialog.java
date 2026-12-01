@@ -18,7 +18,7 @@ import javafx.util.Duration;
  * Cửa sổ cuộc gọi thoại: cuộc gọi đến (Nghe máy xanh / Từ chối đỏ), đang gọi ("Đang đổ chuông..."), đang nói (đồng hồ 00:00,
  * Tắt/Bật Micro, Kết thúc). Chỉ hiển thị + gọi callback; logic mạng nằm ở {@link CallController}. Phải dùng trên FX thread.
  */
-public final class VoiceCallDialog {
+public final class VoiceCallDialog implements CallDialog {
 
   /** accept/reject: cuộc gọi đến; hangup: đang gọi hoặc đang nói (cũng là nút X của cửa sổ); mute: true = tắt micro. */
   public record Actions(Runnable accept, Runnable reject, Runnable hangup, Consumer<Boolean> mute) {}

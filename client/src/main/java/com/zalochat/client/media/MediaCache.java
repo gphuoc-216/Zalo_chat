@@ -69,6 +69,13 @@ public final class MediaCache {
     return root.resolve("images").resolve(safe(id));
   }
 
+  /** Tệp đính kèm mở xem trực tiếp (PDF, tài liệu...); tên tệp đã lọc ký tự cấm để tránh path traversal. */
+  public Path docFile(String id, String fileName) {
+    String clean = fileName == null ? "tep" : fileName.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+    if (clean.isEmpty() || ".".equals(clean) || "..".equals(clean)) clean = "tep";
+    return root.resolve("files").resolve(safe(id) + "_" + clean);
+  }
+
   /** Thumbnail: có sẵn trên đĩa thì dùng ngay, ngược lại tải 1 lần dù nhiều bong bóng cùng yêu cầu. */
   public CompletableFuture<Path> thumbnail(String id, Fetcher fetcher) {
     Path f = thumbFile(id);

@@ -22,18 +22,20 @@ final class CallController {
   private final ClientApp app;
   private final Supplier<Window> owner;
   private final Consumer<String> toast;
+  private final Supplier<ClientApp.UserInfo> meSupplier;
 
   private String callId; // != null: đang có cuộc gọi (đổ chuông hoặc đang nói)
   private VoiceCallManager mgr;
-  private VoiceCallDialog dialog;
+  private CallDialog dialog;
   private String peerName = "";
   private String peerIp; // chỉ có ở cuộc gọi đến (từ CALL_INCOMING)
   private int peerPort;
 
-  CallController(ClientApp app, Supplier<Window> owner, Consumer<String> toast) {
+  CallController(ClientApp app, Supplier<Window> owner, Consumer<String> toast, Supplier<ClientApp.UserInfo> meSupplier) {
     this.app = app;
     this.owner = owner;
     this.toast = toast;
+    this.meSupplier = meSupplier;
   }
 
   boolean inCall() {
@@ -43,12 +45,16 @@ final class CallController {
   // ------------------------------------------------------------ cuộc gọi đi
 
   void startCall(long peerId, String name, Long conversationId) {
+    startCall(peerId, name, conversationId, false);
+  }
+
+  void startCall(long peerId, String name, Long conversationId, boolean isVideo) {
     if (callId != null) {
       toast.accept("Bạn đang trong một cuộc gọi khác");
       return;
     }
     String id = UUID.randomUUID().toString();
-    begin(id, name, false, peerId);
+    begin(id, name, false, peerId, isVideo);
     VoiceCallManager m = mgr;
     app.async(
         () -> {
@@ -58,6 +64,7 @@ final class CallController {
           body.put("conversationId", conversationId);
           body.put("calleeId", peerId);
           body.put("callerUdpPort", port);
+          body.put("video", isVideo);
           return app.request(PacketType.CALL_INVITE, body);
         },
         reply -> {
@@ -90,7 +97,8 @@ final class CallController {
         }
         peerIp = n.path("callerIp").asText();
         peerPort = n.path("callerUdpPort").asInt();
-        begin(id, n.path("caller").path("displayName").asText("?"), true, n.path("caller").path("userId").asLong());
+        boolean isVideo = n.path("video").asBoolean(false);
+        begin(id, n.path("caller").path("displayName").asText("?"), true, n.path("caller").path("userId").asLong(), isVideo);
       }
       case CALL_ACCEPT -> {
         if (id.equals(callId)) connect(n.path("calleeIp").asText(), n.path("calleeUdpPort").asInt());
@@ -115,15 +123,23 @@ final class CallController {
 
   // ------------------------------------------------------------- hành động UI
 
-  private void begin(String id, String name, boolean incoming, long peerId) {
+  private void begin(String id, String name, boolean incoming, long peerId, boolean isVideo) {
     callId = id;
     peerName = name;
     mgr = new VoiceCallManager(VoiceCallManager.systemDevices(), msg -> Platform.runLater(() -> fail(id, msg)));
-    dialog = new VoiceCallDialog(owner.get(), name, peerId, incoming,
+    VoiceCallDialog.Actions actions =
         new VoiceCallDialog.Actions(() -> accept(id), () -> reject(id), () -> hangup(id), muted -> {
           VoiceCallManager m = mgr;
           if (m != null) m.setMuted(muted);
-        }));
+        });
+    if (isVideo) {
+      ClientApp.UserInfo me = meSupplier == null ? null : meSupplier.get();
+      String myName = me == null ? "Bạn" : (me.displayName() != null && !me.displayName().isBlank() ? me.displayName() : me.username());
+      long myId = me == null ? 0L : me.userId();
+      dialog = new VideoCallDialog(owner.get(), name, peerId, myName, myId, incoming, actions);
+    } else {
+      dialog = new VoiceCallDialog(owner.get(), name, peerId, incoming, actions);
+    }
     dialog.show();
   }
 
@@ -184,7 +200,7 @@ final class CallController {
 
   private void release() {
     VoiceCallManager m = mgr;
-    VoiceCallDialog d = dialog;
+    CallDialog d = dialog;
     callId = null;
     mgr = null;
     dialog = null;
@@ -201,7 +217,7 @@ final class CallController {
   void shutdown() {
     String id = callId;
     VoiceCallManager m = mgr;
-    VoiceCallDialog d = dialog;
+    CallDialog d = dialog;
     callId = null;
     mgr = null;
     dialog = null;

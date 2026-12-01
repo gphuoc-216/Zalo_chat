@@ -199,7 +199,8 @@ public final class ChatMainController {
   private final List<JsonNode> pendings = new ArrayList<>(); // FRIEND_LIST_RESULT.pending (INCOMING / OUTGOING)
   private Tab tab = Tab.MESSAGES;
   private boolean searching;
-  private final Button callBtn = new Button();
+  private final Button voiceCallBtn = new Button();
+  private final Button videoCallBtn = new Button();
   private final Button shareBtn = new Button();
   private final HBox shareBar = new HBox(10);
   private final HBox callBar = new HBox(10); // "Cuộc gọi nhóm đang diễn ra" [Tham gia]
@@ -262,7 +263,7 @@ public final class ChatMainController {
   public ChatMainController(ClientApp app) {
     this.app = app;
     this.media = new MediaBubbles(app, this::window);
-    this.calls = new CallController(app, this::window, this::toast);
+    this.calls = new CallController(app, this::window, this::toast, () -> me);
     this.shares = new ScreenShareController(app, this::window, this::toast, this::refreshShareBar, () -> me.userId());
     this.groupCalls = new GroupCallController(app, this::window, this::toast, this::refreshShareBar, () -> me.userId(), shares);
   }
@@ -405,6 +406,16 @@ public final class ChatMainController {
   private static Button toolBtn(Button b, String icon, double size, String tip) {
     b.setGraphic(Icons.of(icon, size));
     b.getStyleClass().add("tool-btn");
+    b.setTooltip(new Tooltip(tip));
+    b.setFocusTraversable(false);
+    b.managedProperty().bind(b.visibleProperty());
+    return b;
+  }
+
+  /** Nút gọi thoại / Video Call có viền bo góc chuẩn Zalo PC trên header. */
+  private static Button callHeaderBtn(Button b, String icon, String tip) {
+    b.setGraphic(Icons.of(icon, 18));
+    b.getStyleClass().add("call-header-btn");
     b.setTooltip(new Tooltip(tip));
     b.setFocusTraversable(false);
     b.managedProperty().bind(b.visibleProperty());
@@ -653,27 +664,35 @@ public final class ChatMainController {
     Region sp = new Region();
     HBox.setHgrow(sp, Priority.ALWAYS);
 
-    toolBtn(callBtn, Icons.CALL, 20, "Gọi thoại");
+    callHeaderBtn(voiceCallBtn, Icons.CALL, "Gọi thoại");
+    callHeaderBtn(videoCallBtn, Icons.VIDEO, "Video Call");
     toolBtn(shareBtn, Icons.SCREEN, 20, "Chia sẻ màn hình");
     toolBtn(searchBtn, Icons.SEARCH, 20, "Tìm tin nhắn");
     toolBtn(manageBtn, Icons.INFO, 20, "Thông tin / Thành viên nhóm");
-    callBtn.getStyleClass().add("round-btn");
     shareBtn.getStyleClass().add("round-btn");
     searchBtn.getStyleClass().add("round-btn");
     manageBtn.getStyleClass().add("round-btn");
     manageBtn.setOnAction(e -> manageGroup());
-    callBtn.setOnAction(e -> {
+    voiceCallBtn.setOnAction(e -> {
       if (current == null) return;
       if (current.isGroup()) groupCalls.join(current.id, convTitle(current), calls.inCall()); // phòng họp nhóm
       else if (groupCalls.inRoom()) toast("Bạn đang ở cuộc gọi nhóm");
-      else calls.startCall(peerId(current), convTitle(current), current.id == 0 ? null : current.id);
+      else calls.startCall(peerId(current), convTitle(current), current.id == 0 ? null : current.id, false);
+    });
+    videoCallBtn.setOnAction(e -> {
+      if (current == null) return;
+      if (current.isGroup()) toast("Hội thoại nhóm dùng phòng họp ở nút Gọi thoại");
+      else if (groupCalls.inRoom()) toast("Bạn đang ở cuộc gọi nhóm");
+      else calls.startCall(peerId(current), convTitle(current), current.id == 0 ? null : current.id, true);
     });
     shareBtn.setOnAction(e -> {
       if (current == null) return;
       if (current.id == 0) toast("Hãy gửi một tin nhắn trước khi chia sẻ màn hình");
       else shares.toggle(current.id);
     });
-    HBox header = new HBox(12, headerAvatar, titles, sp, callBtn, shareBtn, searchBtn, manageBtn);
+    HBox callBtns = new HBox(8, voiceCallBtn, videoCallBtn);
+    callBtns.setAlignment(Pos.CENTER_LEFT);
+    HBox header = new HBox(12, headerAvatar, titles, sp, callBtns, shareBtn, searchBtn, manageBtn);
     header.setAlignment(Pos.CENTER_LEFT);
     header.getStyleClass().add("chat-header");
     header.setMinHeight(68);
@@ -767,7 +786,12 @@ public final class ChatMainController {
     emojiBtn.getStyleClass().add("composer-btn");
     likeBtn.getStyleClass().add("composer-btn");
     sendBtn.getStyleClass().add("composer-btn");
-    fileBtn.setOnAction(e -> pick("Chọn tệp", "FILE", null));
+    fileBtn.setOnAction(e -> pick(
+        "Chọn tệp",
+        "FILE",
+        new FileChooser.ExtensionFilter("Tất cả tệp (*.*)", "*.*"),
+        new FileChooser.ExtensionFilter("Tài liệu PDF (*.pdf)", "*.pdf"),
+        new FileChooser.ExtensionFilter("Tài liệu Office (*.doc, *.docx, *.xls, *.xlsx, *.ppt, *.pptx)", "*.doc", "*.docx", "*.xls", "*.xlsx", "*.ppt", "*.pptx")));
     imageBtn.setOnAction(e -> pick("Chọn ảnh", "IMAGE", new FileChooser.ExtensionFilter("Ảnh", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp")));
     videoBtn.setOnAction(e -> pick("Chọn video", "VIDEO", new FileChooser.ExtensionFilter("Video MP4", "*.mp4")));
     soundBtn.setOnAction(e -> pick("Chọn âm thanh", "SOUND", new FileChooser.ExtensionFilter("Âm thanh", "*.wav", "*.mp3")));
@@ -848,11 +872,13 @@ public final class ChatMainController {
     for (Button b : new Button[] {fileBtn, imageBtn, videoBtn, soundBtn, micBtn}) b.setDisable(!on);
     historySearch.setDisable(!on);
     searchBtn.setDisable(!on);
-    callBtn.setDisable(!on);
+    voiceCallBtn.setDisable(!on);
+    videoCallBtn.setDisable(!on);
     shareBtn.setDisable(!on);
     manageBtn.setVisible(on && current != null && current.isGroup());
-    callBtn.setVisible(on && current != null && (!current.isGroup() || current.id != 0)); // nhóm: phòng họp nhiều người
-    callBtn.setTooltip(new Tooltip(current != null && current.isGroup() ? "Cuộc gọi nhóm (phòng họp)" : "Gọi thoại"));
+    voiceCallBtn.setVisible(on && current != null && (!current.isGroup() || current.id != 0)); // nhóm: phòng họp nhiều người
+    voiceCallBtn.setTooltip(new Tooltip(current != null && current.isGroup() ? "Cuộc gọi nhóm (phòng họp)" : "Gọi thoại"));
+    videoCallBtn.setVisible(on && current != null && !current.isGroup());
     shareBtn.setVisible(on);
     searchBtn.setVisible(on);
     if (!on) {
@@ -1132,7 +1158,8 @@ public final class ChatMainController {
     if (on) subtitle.getStyleClass().add("subtitle-online");
     input.setPromptText("Nhập tin nhắn tới " + t + "...");
     manageBtn.setVisible(current.isGroup());
-    callBtn.setVisible(!current.isGroup());
+    voiceCallBtn.setVisible(!current.isGroup() || current.id != 0);
+    videoCallBtn.setVisible(!current.isGroup());
     refreshShareBar();
   }
 
@@ -1314,10 +1341,12 @@ public final class ChatMainController {
 
   // ------------------------------------------------------------- media (F04, F07, F08, F09)
 
-  private void pick(String title, String type, FileChooser.ExtensionFilter filter) {
+  private void pick(String title, String type, FileChooser.ExtensionFilter... filters) {
     FileChooser fc = new FileChooser();
     fc.setTitle(title);
-    if (filter != null) fc.getExtensionFilters().add(filter);
+    if (filters != null) {
+      for (FileChooser.ExtensionFilter f : filters) if (f != null) fc.getExtensionFilters().add(f);
+    }
     File f = fc.showOpenDialog(window());
     if (f != null) sendMedia(f.toPath(), type, null, false);
   }
@@ -1756,8 +1785,8 @@ public final class ChatMainController {
       return r;
     }
     boolean mineMsg = m.senderId == me.userId();
-    boolean group = current != null && current.isGroup();
     String sender = names.getOrDefault(m.senderId, m.senderName);
+    String myDisplayName = me.displayName() != null && !me.displayName().isBlank() ? me.displayName() : me.username();
 
     Node content;
     boolean bare = false;
@@ -1789,14 +1818,12 @@ public final class ChatMainController {
     if (bare) bubble.getStyleClass().add("bubble-bare");
     if (m.item != null) bubble.getStyleClass().add("bubble-media");
     bubble.maxWidthProperty().bind(scroll.widthProperty().multiply(0.65));
-    if (!mineMsg && group && header) {
-      Label n = new Label(sender);
-      n.getStyleClass().add("bubble-sender");
-      bubble.getChildren().add(n);
-    }
     bubble.getChildren().addAll(content, timeRow);
 
-    VBox col = new VBox(3, bubble);
+    Label senderLbl = new Label(mineMsg ? "Bạn" : sender);
+    senderLbl.getStyleClass().add(mineMsg ? "sender-name-mine" : "sender-name");
+
+    VBox col = new VBox(3, senderLbl, bubble);
     col.setAlignment(mineMsg ? Pos.TOP_RIGHT : Pos.TOP_LEFT);
     if (!m.reactions.isEmpty()) {
       HBox badges = new HBox(4);
@@ -1821,18 +1848,21 @@ public final class ChatMainController {
     VBox reactBox = new VBox(react);
     reactBox.setAlignment(Pos.CENTER);
 
-    HBox row = new HBox(6);
-    row.setPadding(new Insets(header ? 6 : 0, 0, 0, 0));
+    HBox row = new HBox(8);
+    row.getStyleClass().add("bubble-sender-row");
+    row.setPadding(new Insets(header ? 8 : 4, 0, 2, 0));
     if (mineMsg) {
+      VBox avatarWrap = new VBox(Avatars.create(myDisplayName, me.userId(), 32));
+      avatarWrap.setAlignment(Pos.TOP_CENTER);
       Region sp = new Region();
       HBox.setHgrow(sp, Priority.ALWAYS);
-      row.getChildren().addAll(sp, reactBox, col);
+      row.getChildren().addAll(sp, reactBox, col, avatarWrap);
     } else {
-      Node avatar = header ? Avatars.create(sender, m.senderId, 32) : new StackPane();
-      if (!header) ((StackPane) avatar).setPrefWidth(32);
+      VBox avatarWrap = new VBox(Avatars.create(sender, m.senderId, 32));
+      avatarWrap.setAlignment(Pos.TOP_CENTER);
       Region sp = new Region();
       HBox.setHgrow(sp, Priority.ALWAYS);
-      row.getChildren().addAll(avatar, col, reactBox, sp);
+      row.getChildren().addAll(avatarWrap, col, reactBox, sp);
     }
     row.setOnMouseEntered(e -> react.setOpacity(1)); // chỉ hiện nút thả cảm xúc khi rê chuột vào hàng tin
     row.setOnMouseExited(e -> {

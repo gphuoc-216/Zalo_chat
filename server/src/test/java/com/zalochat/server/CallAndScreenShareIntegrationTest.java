@@ -172,6 +172,7 @@ class CallAndScreenShareIntegrationTest extends ChatTestBase {
     assertEquals("An", incoming.get("caller").get("displayName").asText());
     assertEquals(pa, incoming.get("callerUdpPort").asInt());
     assertFalse(incoming.get("callerIp").asText().isBlank());
+    assertFalse(incoming.path("video").asBoolean(false), "mặc định gọi thoại video=false");
 
     // đang đổ chuông: người khác gọi B → BUSY; gọi người offline → BUSY/OFFLINE; người lạ không nghe máy hộ được
     JsonNode busy = expect(PacketType.CALL_BUSY, c.call(PacketType.CALL_INVITE, invite(uuid(), null, b.userId, 40_000))).payload();
@@ -260,6 +261,21 @@ class CallAndScreenShareIntegrationTest extends ChatTestBase {
     TestClient anon = new TestClient(ctl.getPort());
     open.add(anon);
     expectError(ErrorCode.ERR_AUTH_001, anon.call(PacketType.CALL_INVITE, invite(uuid(), null, b.userId, 40_000)));
+  }
+
+  @Test
+  void call_videoFlagPropagatedInIncoming() throws Exception {
+    User an = newUser("An"), binh = newUser("Binh");
+    TestClient a = loginOn(an), b = loginOn(binh);
+    String callId = uuid();
+    Map<String, Object> req = invite(callId, null, b.userId, 42_000);
+    req.put("video", true);
+    assertEquals("RINGING", expect(PacketType.CALL_INVITE, a.call(PacketType.CALL_INVITE, req)).payload().get("state").asText());
+    JsonNode incoming = expect(PacketType.CALL_INCOMING, b.awaitPush(PacketType.CALL_INCOMING)).payload();
+    assertEquals(callId, incoming.get("callId").asText());
+    assertTrue(incoming.get("video").asBoolean(), "CALL_INCOMING phải truyền cờ video=true");
+    a.send(PacketType.CALL_END, Map.of("callId", callId));
+    expect(PacketType.CALL_END, b.awaitPush(PacketType.CALL_END));
   }
 
   @Test

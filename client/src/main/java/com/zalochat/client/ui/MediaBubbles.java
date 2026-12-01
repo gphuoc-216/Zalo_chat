@@ -139,30 +139,54 @@ final class MediaBubbles {
     State st = state(it.id());
     Label name = new Label(it.name());
     name.getStyleClass().add("file-name");
-    name.setMaxWidth(200);
+    name.setMaxWidth(185);
     Label sub = new Label();
     sub.getStyleClass().add("file-size");
     sub.textProperty().bind(Bindings.createStringBinding(() -> st.status.get().isEmpty() ? human(it.size()) : human(it.size()) + " · " + st.status.get(), st.status));
+
+    Button openBtn = new Button("Mở");
+    openBtn.getStyleClass().addAll("mini", "mini-ghost");
+    openBtn.setGraphic(Icons.of(Icons.FILE, 13, "#0068FF"));
+    openBtn.disableProperty().bind(st.busy);
+    openBtn.setOnAction(e -> openFileDirect(it, st));
+
     Button dl = new Button();
     dl.getStyleClass().addAll("mini", "mini-primary");
-    dl.textProperty().bind(Bindings.when(st.busy).then("Hủy").otherwise(Bindings.createStringBinding(() -> st.saved != null ? "Mở" : "Tải xuống", st.status, st.busy)));
-    Node dlIcon = Icons.of(Icons.DOWNLOAD, 14, "#FFFFFF");
-    Node xIcon = Icons.of(Icons.CLOSE, 14, "#FFFFFF");
-    Node openIcon = Icons.of(Icons.FILE, 14, "#FFFFFF");
-    dl.graphicProperty().bind(Bindings.createObjectBinding(() -> st.busy.get() ? xIcon : st.saved != null ? openIcon : dlIcon, st.status, st.busy));
+    dl.textProperty().bind(Bindings.when(st.busy).then("Hủy").otherwise(Bindings.createStringBinding(() -> st.saved != null ? "Lưu lại" : "Tải xuống", st.status, st.busy)));
+    Node dlIcon = Icons.of(Icons.DOWNLOAD, 13, "#FFFFFF");
+    Node xIcon = Icons.of(Icons.CLOSE, 13, "#FFFFFF");
+    dl.graphicProperty().bind(Bindings.createObjectBinding(() -> st.busy.get() ? xIcon : dlIcon, st.busy));
     dl.setOnAction(e -> {
       if (st.busy.get()) st.cancel.set(true);
-      else if (st.saved != null && Files.exists(st.saved)) openExternally(st.saved, st);
       else saveFile(it, st);
     });
-    Node bar = thinBar(st.progress, 250);
+
+    HBox btns = new HBox(6, openBtn, dl);
+    btns.setAlignment(Pos.CENTER_RIGHT);
+    Node bar = thinBar(st.progress, 280);
     bar.visibleProperty().bind(st.busy);
     bar.managedProperty().bind(st.busy);
-    HBox top = new HBox(10, typeBadge(it), new VBox(2, name, sub), spacer(), dl);
+    HBox top = new HBox(10, typeBadge(it), new VBox(2, name, sub), spacer(), btns);
     top.setAlignment(Pos.CENTER_LEFT);
     VBox box = new VBox(8, top, bar);
     box.getStyleClass().add("media-card");
     return box;
+  }
+
+  private void openFileDirect(Item it, State st) {
+    if (st.saved != null && Files.exists(st.saved)) {
+      openExternally(st.saved, st);
+      return;
+    }
+    Path cached = cache.docFile(it.id(), safeFileName(it.name()));
+    if (Files.isRegularFile(cached)) {
+      openExternally(cached, st);
+      return;
+    }
+    runTransfer(st, "Đang mở...", () -> app.media().download(it.id(), false, cached, progress(st), st.cancel), p -> {
+      st.status.set("Đã mở");
+      openExternally(p, st);
+    });
   }
 
   private void saveFile(Item it, State st) {
@@ -456,7 +480,15 @@ final class MediaBubbles {
         icon = Icons.FILE;
       }
     }
-    StackPane b = new StackPane(Icons.of(icon, 22, "#FFFFFF"));
+    Node badgeContent;
+    if ("FILE".equals(it.type()) && it.name().toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+      Label pdf = new Label("PDF");
+      pdf.setStyle("-fx-text-fill: white; -fx-font-weight: bold; -fx-font-size: 12px;");
+      badgeContent = pdf;
+    } else {
+      badgeContent = Icons.of(icon, 22, "#FFFFFF");
+    }
+    StackPane b = new StackPane(badgeContent);
     b.setMinSize(44, 44);
     b.setPrefSize(44, 44);
     b.setMaxSize(44, 44);

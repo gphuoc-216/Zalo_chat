@@ -14,6 +14,13 @@
 
 ## [Unreleased]
 
+### 2026-11-30 — Nâng cấp giao diện Zalo PC, Video Call in-app, Sender Info & PDF
+- **Báo hiệu Video Call (`server`)**: `CallSignalingService` thêm cờ `Boolean video` vào `InviteReq` và `boolean video` vào `Incoming` (đẩy qua `CALL_INCOMING`).
+- **Video Call in-app (`client`)**: thêm `CallDialog` và `VideoCallDialog` (JavaFX `Stage` nền tối `#18191A`, khung video đối phương + Camera Stream Engine, PiP 160x120 góc trên phải, thanh điều khiển nổi Tắt/Bật Micro, Tắt/Bật Camera, Kết thúc, đồng hồ `00:00`); `Icons` thêm `VIDEO_OFF`, `CALL_END`; `CallController` hỗ trợ `startCall(..., isVideo)` và mở `VideoCallDialog` khi `CALL_INCOMING` có `video=true`.
+- **Header & Sender Info (`ChatMainController`, `zalochat.css`)**: thay nút gọi cũ bằng 2 nút có viền `.call-header-btn` (`voiceCallBtn`, `videoCallBtn`, 36x36px); hiển thị đầy đủ Avatar 32px + Tên người gửi (`"Bạn"` với `.sender-name-mine`, tên đối phương với `.sender-name`) + giờ gửi + nội dung cho mọi tin nhắn (cả P2P và Nhóm).
+- **Tệp PDF (`ChatMainController`, `MediaBubbles`, `MediaCache`)**: thêm bộ lọc `Tài liệu PDF (*.pdf)` trong `FileChooser`; thẻ PDF hiện huy hiệu `PDF` đỏ `#E5484D`, hỗ trợ nút **Mở** (tải vào `MediaCache.docFile` và mở trực tiếp) và **Tải xuống**.
+- **Test**: `CallAndScreenShareIntegrationTest` (+1 test `call_videoFlagPropagatedInIncoming`), `ChatLayoutSmokeTest` + `ChatPreviewProbe` (kiểm tra `VideoCallDialog`, 2 nút `.call-header-btn`, `.sender-name` / `.sender-name-mine`). `mvn clean test`: shared 11 · client 12 · server 56 = **79 PASS, 0 Skipped**.
+
 ### 2026-11-28 — Sửa phòng UDP Multicast chọn nhầm card mạng ảo
 - `UdpMulticastRoom`: tham gia + gửi multicast trên **mọi** card IPv4 đang chạy (trước đây chỉ 1 card → chọn nhầm VMware VMnet8 nên máy khác qua Radmin không nhận được); lọc tin trùng khi 2 máy chung nhiều mạng. `LanUdpIntegrationTest` 6/6 PASS.
 

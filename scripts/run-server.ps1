@@ -9,6 +9,7 @@ if (-not (Get-NetTCPConnection -LocalPort 3306 -State Listen -ErrorAction Silent
   Start-Sleep -Seconds 12
 }
 
-mvn -q -DskipTests install
+$mvn = if (Get-Command mvn -ErrorAction SilentlyContinue) { 'mvn' } else { '.\mvnw.cmd' }
+& $mvn -q -DskipTests install
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-mvn -pl server exec:java
+& $mvn -pl server exec:java
